@@ -6,7 +6,6 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 DEVICE_ID=${FRIDA_DEVICE_ID:-CSX0218316004475}
 PACKAGE=${FRIDA_PACKAGE:-com.swhysc.scyd}
 FRIDA_BIN=${FRIDA_BIN:-frida}
-FRIDA_PS_BIN=${FRIDA_PS_BIN:-frida-ps}
 ATTACH=0
 SCRIPT=
 
@@ -90,27 +89,12 @@ if [[ -n "$SCRIPT" && ! -r "$SCRIPT" ]]; then
     exit 2
 fi
 
-PID=
-if ((ATTACH)); then
-    if ! APP_LIST=$("$FRIDA_PS_BIN" -D "$DEVICE_ID" --applications); then
-        printf 'Could not list applications on Frida device %s.\n' "$DEVICE_ID" >&2
-        exit 1
-    fi
-
-    PID=$(awk -v package="$PACKAGE" '$3 == package { print $1; exit }' <<<"$APP_LIST")
-    if [[ -z "$PID" ]]; then
-        printf 'No running process for %s on device %s. Start the app first, then retry --attach.\n' \
-            "$PACKAGE" "$DEVICE_ID" >&2
-        exit 1
-    fi
-
-fi
-
 if ((ATTACH)) && [[ -z "$SCRIPT" ]]; then
     printf 'Attach protection requires a Frida script; pass -l SCRIPT.\n' >&2
     exit 2
 fi
 
+PYTHON_BIN=
 if [[ -n "$SCRIPT" ]]; then
     PYTHON_BIN=${FRIDA_PYTHON_BIN:-}
     FRIDA_PATH=$(command -v "$FRIDA_BIN" 2>/dev/null || true)
@@ -126,7 +110,39 @@ if [[ -n "$SCRIPT" ]]; then
     if [[ -z "$PYTHON_BIN" ]]; then
         PYTHON_BIN=python3
     fi
+fi
 
+PID=
+if ((ATTACH)); then
+    if ! "$PYTHON_BIN" -c 'import frida' >/dev/null 2>&1; then
+        printf 'Attach protection requires the Frida Python module; set FRIDA_PYTHON_BIN to its interpreter.\n' >&2
+        exit 1
+    fi
+
+    if ! APP_LIST=$("$PYTHON_BIN" - "$DEVICE_ID" <<'PY'
+import frida
+import sys
+
+device = frida.get_device(sys.argv[1], timeout=10)
+for app in device.enumerate_applications():
+    if app.pid is not None:
+        print(f"{app.pid}\t{app.name}\t{app.identifier}")
+PY
+    ); then
+        printf 'Could not list applications on Frida device %s.\n' "$DEVICE_ID" >&2
+        exit 1
+    fi
+
+    PID=$(awk -v package="$PACKAGE" '$3 == package { print $1; exit }' <<<"$APP_LIST")
+    if [[ -z "$PID" ]]; then
+        printf 'No running process for %s on device %s. Start the app first, then retry --attach.\n' \
+            "$PACKAGE" "$DEVICE_ID" >&2
+        exit 1
+    fi
+
+fi
+
+if [[ -n "$SCRIPT" ]]; then
     if "$PYTHON_BIN" -c 'import frida' >/dev/null 2>&1; then
         GUARD_MODE=spawn
         if ((ATTACH)); then
