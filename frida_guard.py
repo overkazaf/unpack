@@ -132,6 +132,19 @@ def is_package_process(process_name: str, package: str) -> bool:
     return process_name == package or process_name.startswith(package + ":")
 
 
+def seccomp_report_ready(report: dict[str, Any]) -> bool:
+    """Require a successful filter and a complete, internally consistent report."""
+    fields = ("filter_result", "total_threads", "protected_threads", "failed_threads")
+    if any(type(report.get(field)) is not int for field in fields):
+        return False
+    return (
+        report["filter_result"] == 0
+        and report["total_threads"] > 0
+        and report["protected_threads"] == report["total_threads"]
+        and report["failed_threads"] == 0
+    )
+
+
 def suspend_process(adb: str, device_id: str, pid: int, package: str) -> bool:
     """Group-stop a live process; return whether this guard owns the stop."""
     identity_before = process_identity(adb, device_id, pid)
@@ -143,6 +156,8 @@ def suspend_process(adb: str, device_id: str, pid: int, package: str) -> bool:
     if initial_state is None:
         raise RuntimeError(f"cannot read state for target PID {pid}")
     if initial_state in {"T", "t"}:
+        if process_identity(adb, device_id, pid) != identity_before:
+            raise RuntimeError(f"PID {pid} changed identity while checking stop state")
         return False
 
     if process_identity(adb, device_id, pid) != identity_before:
@@ -361,7 +376,7 @@ def main() -> int:
                 filter_result=ready_record.get("filter_result"),
                 filter_errno=ready_record.get("filter_errno"),
             )
-            if int(ready_record.get("failed_threads", 1)) != 0:
+            if not seccomp_report_ready(ready_record):
                 return False
 
             def on_message(message: dict[str, Any], data: bytes | None) -> None:

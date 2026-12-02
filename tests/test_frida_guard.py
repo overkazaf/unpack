@@ -4,7 +4,12 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from frida_guard import is_package_process, process_identity, suspend_process
+from frida_guard import (
+    is_package_process,
+    process_identity,
+    seccomp_report_ready,
+    suspend_process,
+)
 
 
 class ProcessIdentityTests(unittest.TestCase):
@@ -49,6 +54,66 @@ class ProcessIdentityTests(unittest.TestCase):
                 suspend_process("adb", "device", 123, "com.swhysc.scyd")
             )
         signal.assert_called_once_with("adb", "device", 123, "STOP")
+
+    def test_suspend_rechecks_identity_for_pre_stopped_process(self) -> None:
+        identity = ("com.swhysc.scyd", "98765")
+        with (
+            patch("frida_guard.process_identity", side_effect=[identity, identity]),
+            patch("frida_guard.process_state", return_value="T"),
+            patch("frida_guard.adb_signal") as signal,
+        ):
+            self.assertFalse(
+                suspend_process("adb", "device", 123, "com.swhysc.scyd")
+            )
+        signal.assert_not_called()
+
+    def test_suspend_rejects_reused_pid_for_pre_stopped_process(self) -> None:
+        identity = ("com.swhysc.scyd", "98765")
+        reused_identity = ("com.other.app", "12345")
+        with (
+            patch(
+                "frida_guard.process_identity",
+                side_effect=[identity, reused_identity],
+            ),
+            patch("frida_guard.process_state", return_value="T"),
+            patch("frida_guard.adb_signal") as signal,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "changed identity"):
+                suspend_process("adb", "device", 123, "com.swhysc.scyd")
+        signal.assert_not_called()
+
+
+class SeccompReportTests(unittest.TestCase):
+    def test_ready_requires_successful_complete_thread_coverage(self) -> None:
+        report = {
+            "filter_result": 0,
+            "total_threads": 8,
+            "protected_threads": 8,
+            "failed_threads": 0,
+        }
+        self.assertTrue(seccomp_report_ready(report))
+
+    def test_failed_filter_with_unavailable_thread_count_is_not_ready(self) -> None:
+        report = {
+            "filter_result": -1,
+            "total_threads": 0,
+            "protected_threads": 0,
+            "failed_threads": 0,
+        }
+        self.assertFalse(seccomp_report_ready(report))
+
+    def test_incomplete_or_inconsistent_thread_report_is_not_ready(self) -> None:
+        self.assertFalse(seccomp_report_ready({"filter_result": 0, "failed_threads": 0}))
+        self.assertFalse(
+            seccomp_report_ready(
+                {
+                    "filter_result": 0,
+                    "total_threads": 8,
+                    "protected_threads": 7,
+                    "failed_threads": 0,
+                }
+            )
+        )
 
 
 if __name__ == "__main__":
