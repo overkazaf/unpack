@@ -145,6 +145,20 @@ def seccomp_report_ready(report: dict[str, Any]) -> bool:
     )
 
 
+def extraction_hook_report_ready(report: dict[str, Any]) -> bool:
+    """Require the app-specific exception callback on ABIs that need it."""
+    arch = report.get("arch")
+    required = report.get("exception_handler_required")
+    ready = report.get("exception_handler_ready")
+    if type(required) is not bool or type(ready) is not bool:
+        return False
+    if arch == "arm64":
+        return required and ready
+    if arch in {"arm", "x64"}:
+        return not required and not ready
+    return False
+
+
 def suspend_process(adb: str, device_id: str, pid: int, package: str) -> bool:
     """Group-stop a live process; return whether this guard owns the stop."""
     identity_before = process_identity(adb, device_id, pid)
@@ -174,6 +188,10 @@ def suspend_process(adb: str, device_id: str, pid: int, package: str) -> bool:
     while time.monotonic() < deadline:
         state = process_state(adb, device_id, pid)
         if state == "T":
+            if process_identity(adb, device_id, pid) != identity_before:
+                raise RuntimeError(
+                    f"PID {pid} changed identity while entering group-stop"
+                )
             return True
         if state is None:
             raise RuntimeError(f"target PID {pid} exited while being suspended")
@@ -318,6 +336,8 @@ def main() -> int:
     def protect_process(pid: int, identifier: str | None, source_name: str) -> bool:
         ready = threading.Event()
         ready_record: dict[str, Any] = {}
+        hook_ready = threading.Event()
+        hook_ready_record: dict[str, Any] = {}
         session = None
         loaded_scripts: list[Any] = []
         try:
@@ -381,10 +401,18 @@ def main() -> int:
 
             def on_message(message: dict[str, Any], data: bytes | None) -> None:
                 if message.get("type") == "send":
+                    payload = message.get("payload")
+                    if (
+                        isinstance(payload, dict)
+                        and payload.get("type") == "frida-hook-ready"
+                    ):
+                        hook_ready_record.update(payload)
+                        hook_ready.set()
+                        return
                     emit(
                         "script_send",
                         pid=pid,
-                        payload=message.get("payload"),
+                        payload=payload,
                         data_size=0 if data is None else len(data),
                     )
                 elif message.get("type") == "log":
@@ -404,6 +432,17 @@ def main() -> int:
             with sessions_lock:
                 scripts[pid] = loaded_scripts
             script.load()
+            if not hook_ready.wait(args.ready_timeout):
+                emit("hook_readiness_timeout", pid=pid, source=source_name)
+                return False
+            if not extraction_hook_report_ready(hook_ready_record):
+                emit(
+                    "hook_readiness_failed",
+                    pid=pid,
+                    source=source_name,
+                    report=hook_ready_record,
+                )
+                return False
             emit("instrumentation_ready", pid=pid, identifier=identifier, source=source_name)
             with sessions_lock:
                 protected_targets.add(pid)

@@ -1967,6 +1967,30 @@ var antiDetect = {
           Process.id +
           " already installed by the bootstrap script",
       );
+      var exceptionHandlerRequired = Process.arch === "arm64";
+      var exceptionHandlerReady = false;
+      if (exceptionHandlerRequired) {
+        try {
+          exceptionHandlerReady =
+            this.registerFridaTrapExceptionHandler() === true;
+        } catch (e) {
+          console.log(
+            "[exception-guard] pid=" +
+              Process.id +
+              " registration failed after bootstrap: " +
+              e,
+          );
+        }
+      }
+      if (FRIDA_GUARD_CONTROLLER) {
+        send({
+          type: "frida-hook-ready",
+          pid: Process.id,
+          arch: Process.arch,
+          exception_handler_required: exceptionHandlerRequired,
+          exception_handler_ready: exceptionHandlerReady,
+        });
+      }
     } else {
       this.installSelfSigkillBpf().catch(function (e) {
         console.log(

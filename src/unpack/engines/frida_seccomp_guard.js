@@ -105,10 +105,11 @@ if (!layouts || seccompSyscallNr < 0 || auditArch === 0) {
     instructions.push({ code: 0x15, jt: 1, jf: 0, k: 127 });
     instructions.push({ code: 0x06, jt: 0, jf: 0, k: filterActions.allow });
     instructions.push({ code: 0x06, jt: 0, jf: 0, k: filterActions.errnoSuccess });
-    // Keep all conditional jumps in range. The exit_group miss above targets
-    // this explicit default action.
-    instructions.push({ code: 0x06, jt: 0, jf: 0, k: filterActions.allow });
   }
+
+  // Every architecture needs a terminal default action. On arm64 the
+  // conditional signal and exit_group checks above also target this RET.
+  instructions.push({ code: 0x06, jt: 0, jf: 0, k: filterActions.allow });
 
   var filter = Memory.alloc(instructions.length * 8);
   filter.writeByteArray(new Uint8Array(instructions.length * 8));

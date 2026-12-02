@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from frida_guard import (
+    extraction_hook_report_ready,
     is_package_process,
     process_identity,
     seccomp_report_ready,
@@ -46,13 +47,28 @@ class ProcessIdentityTests(unittest.TestCase):
     def test_suspend_stops_only_the_same_verified_process(self) -> None:
         identity = ("com.swhysc.scyd", "98765")
         with (
-            patch("frida_guard.process_identity", side_effect=[identity] * 3),
+            patch("frida_guard.process_identity", side_effect=[identity] * 4),
             patch("frida_guard.process_state", side_effect=["R", "T"]),
             patch("frida_guard.adb_signal") as signal,
         ):
             self.assertTrue(
                 suspend_process("adb", "device", 123, "com.swhysc.scyd")
             )
+        signal.assert_called_once_with("adb", "device", 123, "STOP")
+
+    def test_suspend_rejects_pid_reuse_while_waiting_for_group_stop(self) -> None:
+        identity = ("com.swhysc.scyd", "98765")
+        reused_identity = ("com.other.app", "12345")
+        with (
+            patch(
+                "frida_guard.process_identity",
+                side_effect=[identity, identity, identity, reused_identity],
+            ),
+            patch("frida_guard.process_state", side_effect=["R", "T"]),
+            patch("frida_guard.adb_signal") as signal,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "changed identity while entering"):
+                suspend_process("adb", "device", 123, "com.swhysc.scyd")
         signal.assert_called_once_with("adb", "device", 123, "STOP")
 
     def test_suspend_rechecks_identity_for_pre_stopped_process(self) -> None:
@@ -111,6 +127,62 @@ class SeccompReportTests(unittest.TestCase):
                     "total_threads": 8,
                     "protected_threads": 7,
                     "failed_threads": 0,
+                }
+            )
+        )
+
+
+class ExtractionHookReportTests(unittest.TestCase):
+    def test_arm64_requires_exception_callback(self) -> None:
+        self.assertTrue(
+            extraction_hook_report_ready(
+                {
+                    "arch": "arm64",
+                    "exception_handler_required": True,
+                    "exception_handler_ready": True,
+                }
+            )
+        )
+        self.assertFalse(
+            extraction_hook_report_ready(
+                {
+                    "arch": "arm64",
+                    "exception_handler_required": True,
+                    "exception_handler_ready": False,
+                }
+            )
+        )
+
+    def test_other_supported_architectures_do_not_claim_arm64_callback(self) -> None:
+        for arch in ("arm", "x64"):
+            with self.subTest(arch=arch):
+                self.assertTrue(
+                    extraction_hook_report_ready(
+                        {
+                            "arch": arch,
+                            "exception_handler_required": False,
+                            "exception_handler_ready": False,
+                        }
+                    )
+                )
+
+    def test_malformed_or_unknown_architecture_report_is_not_ready(self) -> None:
+        self.assertFalse(extraction_hook_report_ready({}))
+        self.assertFalse(
+            extraction_hook_report_ready(
+                {
+                    "arch": "arm64",
+                    "exception_handler_required": 1,
+                    "exception_handler_ready": True,
+                }
+            )
+        )
+        self.assertFalse(
+            extraction_hook_report_ready(
+                {
+                    "arch": "unknown",
+                    "exception_handler_required": False,
+                    "exception_handler_ready": False,
                 }
             )
         )
