@@ -180,8 +180,22 @@ def run(args: argparse.Namespace) -> int:
         try:
             process.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(timeout=5)
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                outcome = "guard controller did not exit after SIGINT/SIGTERM"
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    outcome += " or final SIGKILL"
 
     if outcome != "survived":
         adb_root(f"am force-stop {PACKAGE}")
