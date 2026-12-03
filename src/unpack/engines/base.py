@@ -18,6 +18,7 @@ class DumpOptions:
 
     timeout: int | None = None
     anti_detect: bool = True
+    frida_mode: str = "spawn"
 
 
 @dataclass
@@ -28,9 +29,12 @@ class DumpResult:
     success: bool = False
     error: str | None = None
     duration_ms: int = 0
+    frida_mode_used: str | None = None
+    diagnostics: list[dict] = field(default_factory=list)
+    diagnostics_file: Path | None = None
 
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "engine": self.engine.value,
             "dex_files": [str(p) for p in self.dex_files],
             "so_files": [str(p) for p in self.so_files],
@@ -38,6 +42,11 @@ class DumpResult:
             "error": self.error,
             "duration_ms": self.duration_ms,
         }
+        if self.frida_mode_used is not None:
+            payload["frida_mode_used"] = self.frida_mode_used
+        if self.diagnostics_file is not None:
+            payload["diagnostics_file"] = str(self.diagnostics_file)
+        return payload
 
 
 class BaseEngine(ABC):
@@ -55,6 +64,8 @@ class BaseEngine(ABC):
             self._wait_seconds = options.timeout
         if hasattr(self, "_anti_detect"):
             self._anti_detect = options.anti_detect
+        if hasattr(self, "_frida_mode") and options.frida_mode:
+            self._frida_mode = options.frida_mode
 
     @abstractmethod
     def is_available(self) -> bool:

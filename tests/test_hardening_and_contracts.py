@@ -204,12 +204,35 @@ class TestEngineContractsAndHardening:
         assert all(ord(ch) < 128 for ch in msg)
 
     def test_frida_dump_sanitizes_untrusted_payload_paths(self, tmp_path):
+        seccomp_script = MagicMock()
+        seccomp_cb: dict[str, object] = {}
+        seccomp_script.on.side_effect = lambda evt, fn: seccomp_cb.__setitem__(evt, fn)
+        seccomp_script.load.side_effect = lambda: seccomp_cb["message"](
+            {
+                "type": "send",
+                "payload": {
+                    "type": "frida-seccomp-ready",
+                    "pid": 1234,
+                    "total_threads": 2,
+                    "protected_threads": 2,
+                    "failed_threads": 0,
+                    "filter_result": 0,
+                    "no_new_privs_result": 0,
+                },
+            },
+            None,
+        )
+
         fake_script = MagicMock()
         callbacks: dict[str, object] = {}
         fake_script.on.side_effect = lambda evt, fn: callbacks.__setitem__(evt, fn)
 
         def trigger_messages():
             cb = callbacks["message"]
+            cb(
+                {"type": "send", "payload": {"type": "frida-hooks-ready", "pid": 1234}},
+                None,
+            )
             cb(
                 {"type": "send", "payload": {"type": "dex", "index": 1, "tag": "dexfile_open:../../evil:sym"}},
                 b"dex\n035\x00" + b"\x00" * 120,
@@ -221,7 +244,7 @@ class TestEngineContractsAndHardening:
 
         fake_script.load.side_effect = trigger_messages
         fake_session = MagicMock()
-        fake_session.create_script.return_value = fake_script
+        fake_session.create_script.side_effect = [seccomp_script, fake_script]
         fake_dev = MagicMock()
         fake_dev.spawn.return_value = 1234
         fake_dev.attach.return_value = fake_session

@@ -61,6 +61,13 @@ def dump(
         bool,
         typer.Option("--no-anti-detect", help="Disable Frida anti-detection bypasses"),
     ] = False,
+    frida_mode: Annotated[
+        str,
+        typer.Option(
+            "--frida-mode",
+            help="Frida target acquisition mode: spawn | attach (attach auto-recovers via guarded spawn)",
+        ),
+    ] = "spawn",
     report_html: Annotated[
         Optional[Path],
         typer.Option("--report-html", help="Also write a standalone commercial HTML audit report"),
@@ -141,6 +148,7 @@ def dump(
             force_engine=engine,
             timeout=timeout if timeout > 0 else None,
             anti_detect=not no_anti_detect,
+            frida_mode=frida_mode,
         )
 
     if not dump_result.dex_files:
@@ -198,6 +206,7 @@ def dump(
                 invoker = ActiveInvoker(
                     wait_seconds=timeout if timeout > 0 else 15,
                     anti_detect=not no_anti_detect,
+                    frida_mode="attach" if frida_mode.strip().lower() == "attach" else "spawn",
                 )
                 with common.spinner(f"Force-invoking methods in {pkg_name}..."):
                     invoke_result = invoker.invoke(

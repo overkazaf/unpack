@@ -4,6 +4,11 @@ import time
 from pathlib import Path
 
 from unpack.engines.base import BaseEngine, DumpResult, EngineType
+from unpack.engines.frida_guard import (
+    AdbProcessController,
+    FridaMode,
+    FridaProcessGuard,
+)
 from unpack.engines.frida_scripts import (
     FRIDA_ANTI_DETECT_JS,
     check_frida_usb_available,
@@ -313,6 +318,12 @@ var hookedSymbols = hookDexFileOpen();
 var classLinkerHooks = hookClassLinkerDefineClass();
 hookDlopen();
 send({ type: 'status', message: 'Hooks armed: ' + hookedSymbols + ' DexFile + ' + classLinkerHooks + ' ClassLinker + dlopen' });
+send({
+    type: 'frida-hooks-ready',
+    pid: Process.id,
+    dexFileHooks: hookedSymbols,
+    classLinkerHooks: classLinkerHooks
+});
 
 // Polling loop: runs after the process is resumed
 function pollScan() {
@@ -342,9 +353,17 @@ _FRIDA_SCRIPT = "'use strict';\n" + FRIDA_ANTI_DETECT_JS + "\nantiDetect.apply()
 class FridaEngine(BaseEngine):
     engine_type = EngineType.FRIDA
 
-    def __init__(self, anti_detect: bool = True, wait_seconds: int = 15):
+    def __init__(
+        self,
+        anti_detect: bool = True,
+        wait_seconds: int = 15,
+        frida_mode: FridaMode = "spawn",
+        allow_spawn_fallback: bool = True,
+    ):
         self._anti_detect = anti_detect
         self._wait_seconds = wait_seconds
+        self._frida_mode: FridaMode = frida_mode
+        self._allow_spawn_fallback = allow_spawn_fallback
         self._frida = None
         self._unavailable_reason: str | None = None
 
@@ -362,13 +381,11 @@ class FridaEngine(BaseEngine):
     ) -> DumpResult:
         result = DumpResult(engine=self.engine_type)
         t0 = time.monotonic_ns()
+        guard_handle = None
 
         try:
-            # package_name originates from untrusted APK metadata. frida's
-            # device.spawn() takes argv as a list (not shell-interpreted) so
-            # this isn't a shell-injection vector today, but we validate
-            # anyway for defense-in-depth and to fail fast with a clear error
-            # instead of an opaque Frida spawn failure on a malformed name.
+            # package_name originates from untrusted APK metadata. Validate up
+            # front before ADB / Frida process-group orchestration runs.
             validate_package_name(package_name)
 
             frida = self._frida
@@ -381,15 +398,15 @@ class FridaEngine(BaseEngine):
             else:
                 device = frida.get_usb_device(timeout=5)
 
-            pid = device.spawn([package_name])
-            session = device.attach(pid)
-
             script_src = _FRIDA_SCRIPT.replace(
                 "UNPACK_WAIT_PLACEHOLDER", str(self._wait_seconds)
             )
             if not self._anti_detect:
+                # Retain signal/sigaction/thread-creation diagnostics even when
+                # anti-detection bypasses are disabled.
                 script_src = script_src.replace(
-                    "antiDetect.apply();", "// antiDetect disabled"
+                    "antiDetect.apply();",
+                    "antiDetect.enabled = false;\nantiDetect.apply();",
                 )
 
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -421,35 +438,38 @@ class FridaEngine(BaseEngine):
                     process_alive = False
                     log.debug("Frida script error message: %s", message.get("description", ""))
 
-            script = session.create_script(script_src)
-            script.on("message", on_message)
-            script.load()
-
-            # Resume AFTER hooks are armed
-            device.resume(pid)
-
             from unpack.utils.adb import get_device_serial as _get_serial
             from unpack.utils.wait import SmartWaiter
 
             _serial = device_serial or _get_serial()
+            adb_ctrl = AdbProcessController(_serial) if _serial else None
+
+            guard = FridaProcessGuard()
+            guard_handle = guard.start(
+                device=device,
+                package_name=package_name,
+                stage2_script_src=script_src,
+                on_message=on_message,
+                mode=self._frida_mode,
+                adb_controller=adb_ctrl,
+                allow_spawn_fallback=self._allow_spawn_fallback,
+            )
+            pid = guard_handle.primary_pid
+            result.frida_mode_used = guard_handle.mode_used
+
             if _serial:
                 waiter = SmartWaiter(
                     max_wait=max(float(self._wait_seconds), 15.0) + 2,
                     min_wait=max(3.0, float(self._wait_seconds) / 3),
                 )
-                waiter.wait(_serial, str(pid))
+                wait_res = waiter.wait(_serial, str(pid))
+                if wait_res.reason == "process_died":
+                    process_alive = False
             else:
                 time.sleep(self._wait_seconds + 2)
 
-            try:
-                script.unload()
-            except Exception as exc:
-                log.debug("Frida script unload ignored: %s", exc)
-            try:
-                device.kill(pid)
-            except Exception as exc:
-                log.debug("Frida process kill ignored for pid=%s: %s", pid, exc)
-
+            result.diagnostics = list(guard_handle.diagnostics)
+            result.diagnostics_file = guard_handle.write_diagnostics(output_dir)
             result.dex_files = dex_files
             result.so_files = so_files
             result.success = len(dex_files) > 0
@@ -465,6 +485,12 @@ class FridaEngine(BaseEngine):
         except Exception as exc:
             result.error = format_frida_error(exc)
             log.debug("FridaEngine.dump failed for %s: %s", package_name, exc)
+        finally:
+            if guard_handle is not None:
+                if not result.diagnostics and guard_handle.diagnostics:
+                    result.diagnostics = list(guard_handle.diagnostics)
+                    result.diagnostics_file = guard_handle.write_diagnostics(output_dir)
+                guard_handle.close()
 
         result.duration_ms = int((time.monotonic_ns() - t0) / 1_000_000)
         return result

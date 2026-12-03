@@ -5,6 +5,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from unpack.engines.frida_guard import (
+    AdbProcessController,
+    FridaMode,
+    FridaProcessGuard,
+)
 from unpack.engines.frida_scripts import (
     FRIDA_ANTI_DETECT_JS,
     check_frida_usb_available,
@@ -26,9 +31,16 @@ class ActiveInvokeResult:
     methods_nop_skipped: int = 0
     error: str | None = None
     duration_ms: int = 0
+    frida_mode_used: str | None = None
+    diagnostics: list[dict] = field(default_factory=list)
 
 
 _ANTI_DETECT_BLOCK = "'use strict';\n" + FRIDA_ANTI_DETECT_JS + "\nantiDetect.apply();\n"
+_DIAGNOSTICS_ONLY_BLOCK = (
+    "'use strict';\n"
+    + FRIDA_ANTI_DETECT_JS
+    + "\nantiDetect.enabled = false;\nantiDetect.apply();\n"
+)
 
 _ACTIVE_INVOKE_SCRIPT = r"""
 // ════════════════════════════════════════════════════════
@@ -415,6 +427,8 @@ function readMethodName(dexBase, methodIdsOff, methodIdsSize, stringIdsOff, stri
 // Orchestration
 // ════════════════════════════════════════════════════════
 
+send({ type: 'frida-hooks-ready', pid: Process.id });
+
 setTimeout(function () {
     send({ type: 'status', message: 'Active invocation starting...' });
 
@@ -446,10 +460,19 @@ setTimeout(function () {
 
 
 class ActiveInvoker:
-    def __init__(self, anti_detect: bool = True, wait_seconds: int = 15, harvest_delay: int = 5):
+    def __init__(
+        self,
+        anti_detect: bool = True,
+        wait_seconds: int = 15,
+        harvest_delay: int = 5,
+        frida_mode: FridaMode = "spawn",
+        allow_spawn_fallback: bool = True,
+    ):
         self._anti_detect = anti_detect
         self._wait_seconds = wait_seconds
         self._harvest_delay = harvest_delay
+        self._frida_mode: FridaMode = frida_mode
+        self._allow_spawn_fallback = allow_spawn_fallback
         self._unavailable_reason: str | None = None
 
     @property
@@ -488,8 +511,7 @@ class ActiveInvoker:
         result: ActiveInvokeResult,
     ) -> ActiveInvokeResult:
         # package_name originates from untrusted APK metadata -- validate
-        # before it reaches device.spawn() (defense-in-depth; Frida's spawn
-        # takes argv as a list rather than a shell string).
+        # before guarded spawn/attach orchestration runs.
         validate_package_name(package_name)
 
         try:
@@ -503,9 +525,6 @@ class ActiveInvoker:
         else:
             device = frida.get_usb_device(timeout=5)
 
-        pid = device.spawn([package_name])
-        session = device.attach(pid)
-
         invoke_src = _ACTIVE_INVOKE_SCRIPT.replace(
             "ACTIVE_INVOKE_WAIT_PLACEHOLDER", str(self._harvest_delay)
         )
@@ -513,7 +532,7 @@ class ActiveInvoker:
         if self._anti_detect:
             script_src = _ANTI_DETECT_BLOCK + "\n" + invoke_src
         else:
-            script_src = "'use strict';\n" + invoke_src
+            script_src = _DIAGNOSTICS_ONLY_BLOCK + "\n" + invoke_src
 
         output_dir.mkdir(parents=True, exist_ok=True)
         code_items: list[dict] = []
@@ -547,24 +566,37 @@ class ActiveInvoker:
             elif message["type"] == "error":
                 process_alive = False
 
-        script = session.create_script(script_src)
-        script.on("message", on_message)
-        script.load()
+        from unpack.utils.adb import get_device_serial as _get_serial
 
-        device.resume(pid)
+        _serial = device_serial or _get_serial()
+        adb_ctrl = AdbProcessController(_serial) if _serial else None
 
-        # Total wait: resolve time + harvest delay + buffer
-        total_wait = self._wait_seconds + self._harvest_delay + 5
-        time.sleep(total_wait)
-
+        guard_handle = None
         try:
-            script.unload()
-        except Exception as exc:
-            log.debug("ActiveInvoker script unload ignored: %s", exc)
-        try:
-            device.kill(pid)
-        except Exception as exc:
-            log.debug("ActiveInvoker process kill ignored for pid=%s: %s", pid, exc)
+            guard = FridaProcessGuard()
+            guard_handle = guard.start(
+                device=device,
+                package_name=package_name,
+                stage2_script_src=script_src,
+                on_message=on_message,
+                mode=self._frida_mode,
+                adb_controller=adb_ctrl,
+                allow_spawn_fallback=self._allow_spawn_fallback,
+            )
+            result.frida_mode_used = guard_handle.mode_used
+
+            # Total wait: resolve time + harvest delay + buffer
+            total_wait = self._wait_seconds + self._harvest_delay + 5
+            time.sleep(total_wait)
+
+            result.diagnostics = list(guard_handle.diagnostics)
+            guard_handle.write_diagnostics(output_dir)
+        finally:
+            if guard_handle is not None:
+                if not result.diagnostics and guard_handle.diagnostics:
+                    result.diagnostics = list(guard_handle.diagnostics)
+                    guard_handle.write_diagnostics(output_dir)
+                guard_handle.close()
 
         result.code_items = code_items
         result.success = len(code_items) > 0

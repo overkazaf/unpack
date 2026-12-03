@@ -57,7 +57,15 @@ class Dispatcher:
         force_engine: str | None = None,
         timeout: int | None = None,
         anti_detect: bool = True,
+        frida_mode: str = "spawn",
     ) -> DumpResult:
+        norm_frida_mode = (frida_mode or "spawn").strip().lower()
+        if norm_frida_mode not in ("spawn", "attach"):
+            return DumpResult(
+                engine=EngineType.FRIDA,
+                error=f"Unsupported Frida mode: {frida_mode!r} (expected 'spawn' or 'attach')",
+            )
+
         package_name = get_package_name(apk)
         if not package_name:
             return DumpResult(
@@ -90,7 +98,11 @@ class Dispatcher:
                 f"  [yellow]Warning:[/] {warn_plain}",
             )
 
-        options = DumpOptions(timeout=timeout, anti_detect=anti_detect)
+        options = DumpOptions(
+            timeout=timeout,
+            anti_detect=anti_detect,
+            frida_mode=norm_frida_mode,
+        )
         for eng in self._engines.values():
             if hasattr(eng, "configure"):
                 eng.configure(options)
