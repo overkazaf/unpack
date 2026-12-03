@@ -120,7 +120,7 @@ class TestRepacker:
 
 ### Step 2: Run tests to verify they fail
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && .venv/bin/python -m pytest tests/test_repacker.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && .venv/bin/python -m pytest tests/test_repacker.py -v`
 Expected: FAIL — `ModuleNotFoundError`
 
 ### Step 3: Implement Repacker
@@ -236,7 +236,7 @@ Also add `"repack"` to the help table in `_print_main_help()`.
 
 ### Step 5: Run tests, verify pass
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && .venv/bin/python -m pytest tests/test_repacker.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && .venv/bin/python -m pytest tests/test_repacker.py -v`
 Expected: All PASS
 
 ### Step 6: Run full suite

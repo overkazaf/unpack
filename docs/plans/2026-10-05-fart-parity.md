@@ -126,7 +126,7 @@ class TestCdexRepair:
 
 ### Step 3: Run tests to verify they fail
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_cdex.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_cdex.py -v`
 Expected: FAIL — `ImportError: cannot import name 'CDEX_MAGIC' from 'unpack.repair.dex_parser'`
 
 ### Step 4: Implement CDEX detection in dex_parser.py
@@ -200,12 +200,12 @@ Also add `CDEX_MAGIC` to the import from `dex_parser`.
 
 ### Step 8: Run tests to verify they pass
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_cdex.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_cdex.py -v`
 Expected: All PASS
 
 ### Step 9: Run full test suite for regressions
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 10: Commit
@@ -302,7 +302,7 @@ class TestSmartWaiter:
 
 ### Step 2: Run tests to verify they fail
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_smart_wait.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_smart_wait.py -v`
 Expected: FAIL — `ModuleNotFoundError: No module named 'unpack.utils.wait'`
 
 ### Step 3: Implement SmartWaiter
@@ -431,7 +431,7 @@ class SmartWaiter:
 
 ### Step 4: Run tests to verify they pass
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_smart_wait.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_smart_wait.py -v`
 Expected: All PASS
 
 ### Step 5: Integrate SmartWaiter into Memory engine
@@ -522,7 +522,7 @@ else:
 
 ### Step 8: Run full test suite
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 9: Commit
@@ -731,12 +731,12 @@ if not invoke_result or not invoke_result.code_items:
 
 ### Step 5: Run tests
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_exerciser.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_exerciser.py -v`
 Expected: All PASS
 
 ### Step 6: Run full test suite
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 7: Commit
@@ -825,12 +825,12 @@ send({ type: 'status', message: 'Hooks armed: ' + hookedSymbols + ' DexFile + ' 
 
 ### Step 2: Run existing Frida tests (if any)
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v -k frida`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v -k frida`
 Expected: PASS (or no Frida-specific tests exist, which is fine — this is script-level change)
 
 ### Step 3: Run full test suite
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 4: Commit
@@ -1044,12 +1044,12 @@ def export(
 
 ### Step 4: Run tests
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_fart_export.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_fart_export.py -v`
 Expected: All PASS
 
 ### Step 5: Run full test suite
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 6: Commit
@@ -1227,12 +1227,12 @@ elif header[:4] == b"oat\n":
 
 ### Step 4: Run tests
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest tests/test_oat_parser.py -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest tests/test_oat_parser.py -v`
 Expected: All PASS
 
 ### Step 5: Run full test suite
 
-Run: `cd /Users/nongjiawu/playground/research/unpack && python -m pytest -v`
+Run: `cd /Users/overkazaf/playground/research/unpack && python -m pytest -v`
 Expected: All PASS
 
 ### Step 6: Commit
