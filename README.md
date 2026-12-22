@@ -14,6 +14,7 @@
 [![License](https://img.shields.io/badge/License-MIT-fbbf24?style=flat-square)](#license)
 
 **[产品主页](https://overkazaf.github.io/unpack/)** ·
+**[实机案例（脱敏）](#商业级真实样本实测案例已脱敏)** ·
 **[交互式架构图](docs/architecture.html)** ·
 **[UNPACK Studio](docs/studio.html)** ·
 **[CLI 参考](docs/cli.html)** ·
@@ -175,6 +176,115 @@ UNPACK Studio 采用零外部 CDN 依赖的高对比度精密仪器设计系统�
 
 ---
 
+## 商业级真实样本实测案例（已脱敏）
+
+> 以下两个实测案例均在云端 Linux 环境（Ubuntu 24.04 · Python 3.12 · `unpack[all]`）中对真实头部商业 Android 安装包完成全链路实机运行，所有展示数据与截图均已对 **应用名称、包名、签名证书主体、完整 SHA-256、敏感密钥与内部业务路径** 进行合规脱敏处理。
+
+### 双样本横向对比总览
+
+| 维度 | 案例 A：商业音乐流媒体 App（强加固典型） | 案例 B：超大型商业短视频 App（极限多 DEX + 框架消歧典型） |
+|------|------------------------------------------|-------------------------------------------------------------|
+| **脱敏标识 / 体积** | `SampleA_Music_9.x.apk`（**169.0 MB**） | `SampleB_Video_41.x.apk`（**340.1 MB** · 45,309 条目） |
+| **DEX 规模** | **19 DEX**（155.0 MB；主 `classes.dex` 仅 70.1 KB 壳引导） | **54 DEX**（451.4 MB；主 `classes.dex` 18,510 类 / 33,445 方法） |
+| **Native 动态库** | **200+ `arm64-v8a` SO**（121 个安全/加固特征库） | **242 `arm64-v8a` SO**（109 个安全/加固特征库） |
+| **加固识别结论** | 命中 **网易易盾 v2（VMP 虚拟化 · 置信度 74% · 反 Frida HIGH）** | **无第三方商业壳（零误报）**，穿透检出 **9 个 Native-VMP SO**（反 Frida MEDIUM） |
+| **跨平台框架消歧** | `React Native (Hermes)`, `Kotlin` | `Unity (IL2CPP)`, `Kotlin / Compose`（自动抑制薄 DEX / `libmain.so` 误报） |
+| **静态与 VMP 发现** | `classes.dex` 4 条高信噪比 IOC · 65 未保护导出组件 · 2 导出 Provider | `classes.dex` 检出 **92 个 VMP 分发桩** · 158 未保护导出组件 · 15 导出 Provider |
+| **推荐策略 / 评级** | `ebpf (-e ebpf --deep)` · 综合风险评级 **`F (86/100)`** | `memory (-e memory)` + 静态逆向 · 综合风险评级 **`D (64/100)`** |
+
+---
+
+### 案例 A：强商业壳加固样本实战（`SampleA_Music_9.x.apk` · 169 MB）
+
+#### 实机分析过程
+
+```bash
+# 1. 云端环境初始化与依赖体检
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,web,analysis]"
+unpack --lang zh doctor
+
+# 2. 加固厂商识别、跨平台框架消歧与高信噪比 IOC 狩猎
+unpack --lang zh scan SampleA_Music_9.x.apk -v
+unpack --lang zh ioc classes.dex -n 10
+
+# 3. 壳入口类 Dalvik 字节码反汇编 & 免 Key 离线 AI 脱壳策略生成
+unpack --lang zh disasm classes.dex "com.packer.wrapper.StubApplication::onCreate"
+unpack --lang zh ai analyze SampleA_Music_9.x.apk --provider offline
+
+# 4. 启动 UNPACK Studio 深度检视并导出融合版离线 HTML5 安全审计档案
+unpack web --port 8080
+```
+
+#### 核心能力实测截图（已脱敏）
+
+1. **CLI 商业壳识别与 IOC 狩猎**：精准命中 **网易易盾 v2**（`so` + `app_class` + `dex_class` + `cert_keyword` 4 维证据，置信度 74%，风险评分 90/100，反 Frida 对抗 `HIGH`），同时在 824 条字符串中零噪声提取 2 条高危加密串与 2 条动态 DEX 加载指标。
+
+![案例 A CLI 加固扫描与 IOC 实测](docs/screenshots/case-music-cli.png)
+
+2. **UNPACK Studio 扫描与安全情报总览**：统一呈现商业壳结论、`React Native (Hermes), Kotlin` 框架、10 个 `Native-VMP` 动态库标签、多维证据评分拆解矩阵，以及自动路由的 `ebpf --deep` 脱壳命令。
+
+![案例 A Studio 扫描与安全情报](docs/screenshots/case-music-studio-scan.png)
+
+3. **DEX 三栏类浏览器与 Dalvik 实时反汇编**：直接钻取 70.1 KB 壳引导 `classes.dex`，定位 `StubApplication` 的 14 个方法（自动标出 `g()` / `l()` 等 `NATIVE` 壳桥接方法）并实时展示 `onCreate()V` 完整 56 条 Dalvik 字节码与 `AI 伪代码还原` 入口。
+
+![案例 A DEX 三栏浏览器与 Dalvik 反汇编](docs/screenshots/case-music-studio-disasm.png)
+
+4. **零 Key 离线 AI 逆向副驾驶（`offline/unpack-heuristic-v2`）**：无需任何云端 API Key，`1 ms` 内结合实机证据链输出中文脱壳作战手册（零注入 `ebpf --deep` 首选命令、反自杀绕过要点、`JNI_OnLoad` / `RegisterNatives` 逆向切入点及按熵值排序的高危 SO 列表）。
+
+![案例 A 零 Key 离线 AI 副驾驶](docs/screenshots/case-music-studio-ai.png)
+
+5. **融合版独立离线 HTML5 安全审计档案**：整合 Scan + Inspect 双引擎结果，展示综合风险评级 **`F (86/100)`**、19 DEX 统计、8 项可检索筛选的真实风险发现（检出 65 个无权限保护导出组件及 2 个未保护导出 `ContentProvider`），支持明暗主题切换与 PDF 打印。
+
+![案例 A 独立离线 HTML5 安全审计报告](docs/screenshots/case-music-report.png)
+
+---
+
+### 案例 B：超大型多 DEX 短视频样本实战（`SampleB_Video_41.x.apk` · 340 MB · 54 DEX）
+
+#### 实机分析过程
+
+```bash
+# 1. 极限体积样本全维扫描：验证 Unity (IL2CPP) + Kotlin / Compose 零误报消歧与 Native-VMP 检出
+unpack --lang zh scan SampleB_Video_41.x.apk -v
+
+# 2. 对 7.7 MB 主 classes.dex（18,510 类 / 33,445 方法）执行 VMP 分发桩分类与 IOC 扫描
+unpack --lang zh vmp classes.dex -n 10
+unpack --lang zh ioc classes.dex -n 15
+
+# 3. 深度检视 54 DEX、242 Native ELF64 SO、四大组件与权限面，生成离线 AI 研判与 HTML5 报告
+unpack --lang zh inspect SampleB_Video_41.x.apk
+unpack --lang zh ai analyze SampleB_Video_41.x.apk --provider offline
+```
+
+#### 核心能力实测截图（已脱敏）
+
+1. **CLI 跨平台零误报消歧与 VMP 分发桩分类**：面对 340.1 MB / 54 DEX / 242 SO 的超大型商业应用，`unpack scan` 准确识别 **`Unity (IL2CPP), Kotlin / Compose`** 且 **零第三方壳误报**，同时定位 **9 个 `Native-VMP` 动态库**（`反 Frida: MEDIUM`）；`unpack vmp` 在主 DEX 33,445 个方法中精准标出 **92 个高频分发桩方法**（指向 `LX/0004;->invoke` / `LX/0005;-><init>`）。
+
+![案例 B CLI 扫描与 VMP 分类实测](docs/screenshots/case-video-cli.png)
+
+2. **UNPACK Studio 扫描与安全情报（无壳 + Native 保护穿透视图）**：清晰区分“未加第三方 DEX 商业壳”与“Native 层存在 9 处 VMP/自定义混淆保护”，避免分析人员误入盲目脱壳死胡同，自动引导进入原生 ELF 与静态 DEX 分析。
+
+![案例 B Studio 扫描与安全情报](docs/screenshots/case-video-studio-scan.png)
+
+3. **VMP 与原生 ELF64 动态库安全分析工作室**：批量解析 200+ `ELF64 arm64-v8a` 动态库，识别 **109 个安全/加固特征库**，精确呈现 `PIE`、`NX`、`RELRO:full`、`CANARY` 编译安全缓解状态与 `vmp_symbols` / `dynamic_register_natives` 符号指标。
+
+![案例 B Studio 原生 ELF 动态库分析](docs/screenshots/case-video-studio-native.png)
+
+4. **超大规模 DEX（18,510 类）毫秒级检索与 VMP 桩字节码反汇编**：在 7.88 MB 单体主 DEX 中实时检索 `02Yz` 分发桩类，立即定位 `LIZ` / `LIZIZ` 方法并还原 `invoke-virtual` / `new-instance` 分发指令流。
+
+![案例 B DEX 浏览器与 VMP 桩反汇编](docs/screenshots/case-video-studio-disasm.png)
+
+5. **零 Key 离线 AI 副驾驶（针对无壳超大型 Native-VMP 样本的定向研判）**：`0 ms` 零 Key 输出差异化专家建议——判定主 DEX 可直接进入静态反编译，并按信息熵列出需优先导入 IDA/Ghidra 的核心 Native SO 清单。
+
+![案例 B 零 Key 离线 AI 副驾驶](docs/screenshots/case-video-studio-ai.png)
+
+6. **54 DEX 超大型样本独立离线 HTML5 审计档案**：稳定完成 45,309 条目全包审计，生成综合风险评级 **`D (64/100)`** 离线报告，精准暴露 **158 个未受权限保护的导出组件（`APK-COMP-001`）** 与 **15 个未保护导出 `ContentProvider`（`APK-COMP-002`）** 及完整整改建议。
+
+![案例 B 独立离线 HTML5 安全审计报告](docs/screenshots/case-video-report.png)
+
+---
+
 ## 内置免 Key 离线专家 AI + 7 大模型逆向引擎 & Claude/Codex 集成
 
 ### 内置 AI 引擎（8 大 Provider 预设：含免 Key 离线引擎）
@@ -266,7 +376,7 @@ unpack workspace delete <WORKSPACE_ID>
 - **多进程与 Zygote 同源发现**：自动追踪主进程、`fork()` 子进程及同包名多进程组件并执行流式 SHA-256 去重。
 - **抹头（Erased-Magic）与多容器雕刻**：同时支持标准 `dex\n`、`cdex`、VDEX、OAT ELF 以及**头部 8 字节被清零的抹头内存 DEX**（通过 `+0x24 == 0x70`、`+0x28 == 0x12345678` 与 6 段结构边界严格校验自动还原 `dex\n035\0`）。
 - **匿名内存滑动扫描与自适应收敛等待**：扫描匿名 `rw-p`/`r--p` 映射区，配合 `SmartWaiter`（支持 Android 10–15 `hidepid=2` 线程数回退与平台期抖动容忍）。
-- **实测数据**：网易云音乐（网易易盾 v2）18 DEX / 150MB / 19.6s / 96.2% 覆盖率；酷狗音乐（164MB）31 DEX / 33.7s / **31/31 PASS**。
+- **实测数据**：大型音乐流媒体 App（网易易盾 v2）18 DEX / 150MB / 19.6s / 96.2% 覆盖率；大型音频 App（164MB）31 DEX / 33.7s / **31/31 PASS**。
 
 ### 2. Frida 引擎（Android 10–15 双模块覆盖 + Seccomp/反检测纵深防御）
 

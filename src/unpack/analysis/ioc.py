@@ -41,13 +41,13 @@ SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Anti-analysis / root / Frida / Xposed / emulator detection indicators ("frida(?!y)" avoids "Friday")
+# Anti-analysis / root / Frida / Xposed / emulator detection indicators ("(?<![a-zA-Z])xposed" avoids "exposed")
 ANTI_ANALYSIS_RE = re.compile(
     r"(?:"
     r"/system/bin/su|/system/xbin/su|/sbin/su|/su/bin/su"
-    r"|frida-server|frida-gadget|frida-agent|libfrida|re\.frida|frida(?!y)|gum-js-loop|linjector|:27042\b"
+    r"|frida-server|frida-gadget|frida-agent|libfrida|re\.frida|(?<![a-zA-Z])frida(?!y)|gum-js-loop|linjector|:27042\b"
     r"|/proc/self/maps|/proc/self/status|/proc/self/task|TracerPid"
-    r"|xposed|edxposed|lsposed|de\.robv\.android\.xposed"
+    r"|(?<![a-zA-Z])xposed|edxposed|lsposed|de\.robv\.android\.xposed"
     r"|magisk|zygisk|shamiko|com\.topjohnwu\.magisk"
     r"|ro\.debuggable|ro\.kernel\.qemu|generic_x86"
     r")",

@@ -1028,3 +1028,17 @@ class TestRepackerSecurityAndAlignment:
         assert max_requested_reads
         assert all(0 < n <= 513 for n in max_requested_reads)
 
+
+def test_ioc_avoids_exposed_false_positive_for_xposed():
+    """English words like 'exposed'/'unexposed' must not match Xposed anti-analysis."""
+    from unpack.analysis.ioc import classify_ioc
+
+    assert classify_ioc("PoiExposedSpu(poiSpuStruct=") is None
+    assert classify_ioc("exposed_audio_comment_list") is None
+    assert classify_ioc("unexposed_collection_count") is None
+    assert classify_ioc("de.robv.android.xposed.XposedBridge").category == "anti_analysis"
+    assert classify_ioc("xposed_hook_active").category == "anti_analysis"
+    assert classify_ioc("edxposed").category == "anti_analysis"
+    assert classify_ioc("lsposed").category == "anti_analysis"
+
+
