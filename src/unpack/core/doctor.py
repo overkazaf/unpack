@@ -12,6 +12,7 @@ import importlib.metadata
 import platform
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,6 +57,8 @@ class DeviceInfo:
     rooted: bool = False
     has_bpftrace: bool = False
     frida_server_running: bool = False
+    kernel_version: str = ""
+    selinux_mode: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +71,8 @@ class DeviceInfo:
             "rooted": self.rooted,
             "has_bpftrace": self.has_bpftrace,
             "frida_server_running": self.frida_server_running,
+            "kernel_version": self.kernel_version,
+            "selinux_mode": self.selinux_mode,
         }
 
 
@@ -166,13 +171,19 @@ def _probe_devices(device_serial: str | None, timeout: float) -> list[DeviceInfo
         if d.state == "device":
             info.android_version = _safe_adb_shell(
                 d.serial, "getprop ro.build.version.release", timeout
-            )
+            ).strip()
             info.api_level = _safe_adb_shell(
                 d.serial, "getprop ro.build.version.sdk", timeout
-            )
+            ).strip()
             info.abi = _safe_adb_shell(
                 d.serial, "getprop ro.product.cpu.abi", timeout
-            )
+            ).strip()
+            info.kernel_version = _safe_adb_shell(
+                d.serial, "uname -r", timeout
+            ).strip()
+            info.selinux_mode = _safe_adb_shell(
+                d.serial, "getenforce || true", timeout
+            ).strip()
             uid_out = _safe_adb_shell(d.serial, "id", timeout, root=True)
             info.rooted = "uid=0" in uid_out
             if info.rooted:
@@ -184,8 +195,12 @@ def _probe_devices(device_serial: str | None, timeout: float) -> list[DeviceInfo
                     root=True,
                 )
                 info.has_bpftrace = "FOUND" in bpf_out
+                # Detect both standard frida-server and stealth-renamed instances listening on TCP 27042 (0x69A2)
                 ps_out = _safe_adb_shell(
-                    d.serial, "pgrep -f frida-server || true", timeout, root=True
+                    d.serial,
+                    "pgrep -f frida-server || grep -qi ':69A2 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && echo RUNNING || true",
+                    timeout,
+                    root=True,
                 )
                 info.frida_server_running = bool(ps_out.strip())
         infos.append(info)
@@ -202,7 +217,7 @@ def run_doctor(
     checks: list[DiagnosticCheck] = []
 
     # 1. Runtime
-    py_ok = tuple(int(p) for p in py_ver.split(".")[:2]) >= (3, 10)
+    py_ok = sys.version_info[:2] >= (3, 10)
     checks.append(
         DiagnosticCheck(
             id="python_runtime",

@@ -11,9 +11,22 @@ log = get_logger(__name__)
 
 def _quick_key(path: Path) -> str:
     size = path.stat().st_size
+    hasher = hashlib.blake2b(digest_size=16)
     with path.open("rb") as fh:
-        head = fh.read(32)
-    return f"{size}:{hashlib.md5(head).hexdigest()}"
+        hasher.update(fh.read(64))
+        if size > 192:
+            fh.seek(size // 2)
+            hasher.update(fh.read(64))
+            fh.seek(max(0, size - 64))
+            hasher.update(fh.read(64))
+    return f"{size}:{hasher.hexdigest()}"
+
+
+def _prefer_sort_key(path: Path) -> tuple[int, str]:
+    """Prefer canonical `classes*.dex` filenames when deduplicating identical dumps."""
+    name = path.name.lower()
+    is_canonical = 0 if (name == "classes.dex" or name.startswith("classes")) else 1
+    return (is_canonical, path.name)
 
 
 def dedup_dex_files(dex_dir: Path) -> list[Path]:
@@ -39,12 +52,20 @@ def dedup_dex_files(dex_dir: Path) -> list[Path]:
             unique.append(group[0])
             continue
 
-        for p in group:
-            h = file_sha256(p)
+        for p in sorted(group, key=_prefer_sort_key):
+            try:
+                h = file_sha256(p)
+            except OSError as exc:
+                log.debug("dedup failed hashing %s: %s", p, exc)
+                continue
             if h in seen_hashes:
-                removed.append(p)
-                p.unlink()
-                log.info("removed duplicate: %s", p.name)
+                try:
+                    p.unlink(missing_ok=True)
+                    removed.append(p)
+                    log.info("removed duplicate: %s", p.name)
+                except OSError as exc:
+                    log.warning("dedup could not remove duplicate %s: %s", p, exc)
+                    unique.append(p)
             else:
                 seen_hashes.add(h)
                 unique.append(p)

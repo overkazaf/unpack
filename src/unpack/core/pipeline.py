@@ -535,7 +535,11 @@ def build_pipeline_plan(
         "packer_name": packer_name,
         "packer_version": packer_version,
         "confidence": round(confidence, 3),
+        "confidence_tier": getattr(scan_result, "confidence_tier", "none") if scan_result else "none",
         "protection_level": prot_level,
+        "anti_frida_risk": getattr(scan_result, "anti_frida_risk", "low") if scan_result else "low",
+        "detected_frameworks": list(getattr(scan_result, "detected_frameworks", []) or []) if scan_result else [],
+        "native_obfuscators": list(getattr(scan_result, "native_obfuscators", []) or []) if scan_result else [],
         "recommended_engine": rec_engine_display,
         "recommended_flags": rec_flags,
         "strategy_reason": why,
@@ -545,6 +549,9 @@ def build_pipeline_plan(
         "recommended_cmd": rec_cmd,
         "offline_alternative_cmd": offline_alt_cmd,
     }
+
+
+_MAX_OFFLINE_DEX_BYTES = 256 * 1024 * 1024
 
 
 def run_offline_pipeline(
@@ -564,7 +571,7 @@ def run_offline_pipeline(
     """
     from unpack.analysis.vmp import VmpDetector
     from unpack.core.inspector import ApkInspector
-    from unpack.core.reporter import ReportGenerator, Reporter
+    from unpack.core.reporter import Reporter, ReportGenerator
     from unpack.core.scanner import PackerScanner
     from unpack.repair.dex_repair import DexRepairPipeline
     from unpack.repair.verifier import DexVerifier
@@ -605,7 +612,7 @@ def run_offline_pipeline(
     inspect_data = ApkInspector().inspect(apk).to_dict()
     _emit(on_event, "inspect_done", {"inspect": inspect_data})
 
-    # 3. Extract embedded DEX files
+    # 3. Extract embedded DEX files (guarded against zip-slip & zip-bombs)
     step += 1
     _emit(
         on_event,
@@ -619,11 +626,36 @@ def run_offline_pipeline(
         },
     )
     extracted: list[Path] = []
+    out_resolved = output.resolve()
+    total_extracted_bytes = 0
+    max_total_bytes = _MAX_OFFLINE_DEX_BYTES * 2
     with zipfile.ZipFile(apk, "r") as zf:
         for info in zf.infolist():
-            if info.filename.endswith(".dex") and "/" not in info.filename:
-                dest = output / Path(info.filename).name
-                dest.write_bytes(zf.read(info.filename))
+            fname = info.filename
+            if (
+                fname.endswith(".dex")
+                and "/" not in fname
+                and "\\" not in fname
+                and info.file_size <= _MAX_OFFLINE_DEX_BYTES
+            ):
+                safe_base = Path(fname).name
+                if safe_base in ("", ".", ".."):
+                    continue
+                dest = (output / safe_base).resolve()
+                if dest.parent != out_resolved:
+                    continue
+                remaining_budget = min(_MAX_OFFLINE_DEX_BYTES, max_total_bytes - total_extracted_bytes)
+                if remaining_budget <= 0:
+                    break
+                try:
+                    with zf.open(info, "r") as fp:
+                        payload = fp.read(remaining_budget + 1)
+                except (OSError, RuntimeError, zipfile.BadZipFile):
+                    continue
+                if len(payload) > remaining_budget:
+                    continue
+                total_extracted_bytes += len(payload)
+                dest.write_bytes(payload)
                 extracted.append(dest)
     _emit(on_event, "extract_done", {"extracted": extracted})
 
@@ -645,16 +677,27 @@ def run_offline_pipeline(
     if extracted and not skip_repair:
         rp = DexRepairPipeline()
         for p in extracted:
-            rr = rp.repair(p)
-            repair_dicts.append(
-                {
-                    "file": p.name,
-                    "success": rr.success,
-                    "actions": rr.actions,
-                    "nop_methods": rr.nop_method_count,
-                    "output": str(rr.output_path) if rr.output_path else None,
-                }
-            )
+            try:
+                rr = rp.repair(p)
+                repair_dicts.append(
+                    {
+                        "file": p.name,
+                        "success": rr.success,
+                        "actions": rr.actions,
+                        "nop_methods": rr.nop_method_count,
+                        "output": str(rr.output_path) if rr.output_path else None,
+                    }
+                )
+            except Exception as exc:
+                repair_dicts.append(
+                    {
+                        "file": p.name,
+                        "success": False,
+                        "actions": [f"repair skipped ({exc})"],
+                        "nop_methods": 0,
+                        "output": None,
+                    }
+                )
         _emit(on_event, "repair_done", {"repair_results": repair_dicts})
 
     verifier = DexVerifier()
@@ -687,14 +730,25 @@ def run_offline_pipeline(
         c_graph: list[dict[str, Any]] = []
         per_dex: list[dict[str, Any]] = []
         for p in extracted:
-            vr_vmp = det.analyze_dex(p.read_bytes())
+            try:
+                vr_vmp = det.analyze_dex(p.read_bytes())
+            except Exception:
+                per_dex.append({"file": p.name, "normal": 0, "nop": 0, "vmp": 0})
+                continue
             tot += vr_vmp.total_methods
             norm += vr_vmp.normal_count
             nops += vr_vmp.nop_count
             vmps += vr_vmp.vmp_count
             v_methods.extend({**m, "dex_file": p.name} for m in vr_vmp.vmp_methods)
             c_graph.extend({**c, "dex_file": p.name} for c in vr_vmp.call_graph)
-            per_dex.append({"file": p.name, "normal": vr_vmp.normal_count, "nop": vr_vmp.nop_count, "vmp": vr_vmp.vmp_count})
+            per_dex.append(
+                {
+                    "file": p.name,
+                    "normal": vr_vmp.normal_count,
+                    "nop": vr_vmp.nop_count,
+                    "vmp": vr_vmp.vmp_count,
+                }
+            )
         vmp_data = {
             "total_methods": tot,
             "normal_count": norm,
@@ -714,7 +768,10 @@ def run_offline_pipeline(
             },
         )
         if quality_report is not None:
-            (output / "report.json").write_text(json.dumps(quality_report.to_dict(), indent=2, ensure_ascii=False))
+            (output / "report.json").write_text(
+                json.dumps(quality_report.to_dict(), indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
 
     # Optional Repack
     repacked_path: Path | None = None
@@ -763,7 +820,7 @@ def run_offline_pipeline(
     )
     html_dest = report_html or (output / "audit_report.html")
     html_dest.parent.mkdir(parents=True, exist_ok=True)
-    html_dest.write_text(ReportGenerator.render(audit, "html", lang=lang))
+    html_dest.write_text(ReportGenerator.render(audit, "html", lang=lang), encoding="utf-8")
     _emit(on_event, "report_done", {"audit": audit, "report_html": html_dest, "apk": apk})
 
     return {

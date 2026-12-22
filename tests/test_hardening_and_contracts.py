@@ -120,9 +120,11 @@ class TestAdbAndPidHardening:
                 validate_pid(bad)
 
     def test_read_proc_mem_rejects_bad_pid_without_subprocess(self):
-        with patch("unpack.utils.adb.subprocess.check_output") as mock_co:
-            with pytest.raises(ValueError):
-                read_proc_mem("SER", "123;rm -rf /", 0, 16)
+        with (
+            patch("unpack.utils.adb.subprocess.check_output") as mock_co,
+            pytest.raises(ValueError),
+        ):
+            read_proc_mem("SER", "123;rm -rf /", 0, 16)
         mock_co.assert_not_called()
 
     def test_parse_dex_map_regions_filters_system(self):

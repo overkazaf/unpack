@@ -24,12 +24,16 @@ from typing import Any
 
 from unpack.analysis.native import NativeAnalyzer, NativeLibInfo, shannon_entropy
 from unpack.core.errors import ApkValidationError, ErrorCode, UnpackError
+from unpack.core.scanner import _extract_application_class_binary, detect_frameworks
 from unpack.logging_config import get_logger
 from unpack.repair.verifier import DexVerifier
 from unpack.utils.apk import find_sibling_splits, get_package_name, silence_androguard_logs
 from unpack.utils.fs import file_sha256
 
 logger = get_logger(__name__)
+
+_MAX_INSPECT_ENTRY_BYTES = 256 * 1024 * 1024
+_MAX_CERT_ENTRY_BYTES = 2 * 1024 * 1024
 
 # Android dangerous permissions (AOSP protectionLevel=dangerous)
 _DANGEROUS_PERMISSIONS: dict[str, tuple[str, str]] = {
@@ -53,8 +57,10 @@ _DANGEROUS_PERMISSIONS: dict[str, tuple[str, str]] = {
     "android.permission.CALL_PHONE": ("medium", "Initiate phone calls"),
     "android.permission.SYSTEM_ALERT_WINDOW": ("high", "Draw overlays over other apps"),
     "android.permission.REQUEST_INSTALL_PACKAGES": ("high", "Request installation of APKs"),
+    "android.permission.REQUEST_DELETE_PACKAGES": ("medium", "Request uninstallation of packages"),
     "android.permission.QUERY_ALL_PACKAGES": ("medium", "Enumerate all installed packages"),
     "android.permission.BIND_ACCESSIBILITY_SERVICE": ("high", "Accessibility service control"),
+    "android.permission.BIND_DEVICE_ADMIN": ("high", "Device administrator control"),
     "android.permission.GET_ACCOUNTS": ("medium", "Discover device accounts"),
     "android.permission.BODY_SENSORS": ("medium", "Access body sensors"),
 }
@@ -320,6 +326,7 @@ class ApkInspectResult:
     risk_score: int = 0
     risk_grade: str = "A"
     warnings: list[str] = field(default_factory=list)
+    frameworks: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -338,6 +345,7 @@ class ApkInspectResult:
             "risk_score": self.risk_score,
             "risk_grade": self.risk_grade,
             "warnings": self.warnings,
+            "frameworks": list(self.frameworks),
         }
 
 
@@ -394,6 +402,26 @@ def _detect_apk_sig_block_schemes(apk_path: Path) -> tuple[bool, bool, bool]:
     return v2, v3, v31
 
 
+def _bounded_zip_read(zf: zipfile.ZipFile, entry: str, max_bytes: int) -> tuple[bytes | None, str]:
+    """Read a ZIP member safely via bounded streaming; returns (data, reason) where reason is '' | 'oversized' | 'corrupt'."""
+    try:
+        info = zf.getinfo(entry)
+    except KeyError:
+        return None, ""
+    if info.file_size > max_bytes:
+        return None, "oversized"
+    try:
+        with zf.open(info, "r") as fp:
+            payload = fp.read(max_bytes + 1)
+        if len(payload) > max_bytes:
+            return None, "oversized"
+        return payload, ""
+    except zipfile.BadZipFile:
+        return None, "corrupt"
+    except (KeyError, OSError, RuntimeError):
+        return None, ""
+
+
 def _parse_v1_certs(zf: zipfile.ZipFile, entries: list[str]) -> list[CertificateInfo]:
     certs: list[CertificateInfo] = []
     cert_entries = [e for e in entries if _CERT_ENTRY_RE.match(e)]
@@ -408,8 +436,10 @@ def _parse_v1_certs(zf: zipfile.ZipFile, entries: list[str]) -> list[Certificate
 
     seen_fp: set[str] = set()
     for entry in cert_entries:
+        raw, reason = _bounded_zip_read(zf, entry, _MAX_CERT_ENTRY_BYTES)
+        if reason or not raw:
+            continue
         try:
-            raw = zf.read(entry)
             loaded = pkcs7.load_der_pkcs7_certificates(raw)
         except Exception as exc:
             logger.debug("Failed parsing PKCS7 certificate %s: %s", entry, exc)
@@ -556,9 +586,17 @@ class ApkInspector:
             # 3. Native libraries across all ABIs
             self._inspect_native_libs(zf, entries, result, deep_elf=deep_elf)
 
-            # 4. Embedded DEX metrics
+            # 4. Embedded DEX metrics & cross-platform framework fingerprint
+            dex_blobs_sample: list[tuple[str, bytes]] = []
             if include_dex_metrics:
-                self._inspect_dex_files(zf, entries, result)
+                dex_blobs_sample = self._inspect_dex_files(zf, entries, result)
+
+            so_by_basename: dict[str, list[str]] = {}
+            for entry in entries:
+                if entry.startswith("lib/") and entry.endswith(".so"):
+                    so_by_basename.setdefault(entry.rsplit("/", 1)[-1], []).append(entry)
+            fws, _ = detect_frameworks(set(entries), so_by_basename, dex_blobs_sample)
+            result.frameworks = fws
 
         # 5. Security findings & risk scoring
         self._evaluate_findings(result)
@@ -571,55 +609,68 @@ class ApkInspector:
         result: ApkInspectResult,
     ) -> None:
         andro_ok = False
-        try:
-            silence_androguard_logs()
-            from androguard.core.apk import APK as AndroAPK
+        manifest_raw, manifest_err = _bounded_zip_read(zf, "AndroidManifest.xml", 16 * 1024 * 1024)
+        if manifest_err == "oversized":
+            result.warnings.append("Skipped oversized AndroidManifest.xml (> 16 MB)")
+            return
+        if manifest_err == "corrupt":
+            result.warnings.append("Skipped corrupt or tampered AndroidManifest.xml")
+            return
+        if manifest_raw is not None:
+            try:
+                silence_androguard_logs()
+                from androguard.core.apk import APK as AndroAPK
 
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                a = AndroAPK(str(apk_path))
-                andro_ok = True
-                m = result.manifest
-                m.package = a.get_package() or ""
-                m.version_name = str(a.get_androidversion_name() or "")
-                m.version_code = str(a.get_androidversion_code() or "")
-                m.min_sdk = _safe_int(a.get_min_sdk_version())
-                m.target_sdk = _safe_int(a.get_target_sdk_version())
-                m.compile_sdk = _safe_int(a.get_attribute_value("manifest", "compileSdkVersion"))
-                try:
-                    m.app_name = str(a.get_app_name() or "")
-                except Exception as exc:
-                    logger.debug("Failed reading app_name from manifest: %s", exc)
-                    m.app_name = ""
-                m.application_class = str(a.get_attribute_value("application", "name") or "")
-                m.debuggable = bool(_parse_bool_attr(a.get_attribute_value("application", "debuggable"), False))
-                m.allow_backup = bool(_parse_bool_attr(a.get_attribute_value("application", "allowBackup"), True))
-                m.uses_cleartext_traffic = _parse_bool_attr(
-                    a.get_attribute_value("application", "usesCleartextTraffic"), None
-                )
-                m.network_security_config = str(
-                    a.get_attribute_value("application", "networkSecurityConfig") or ""
-                )
-                m.extract_native_libs = _parse_bool_attr(
-                    a.get_attribute_value("application", "extractNativeLibs"), None
-                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    a = AndroAPK(str(apk_path))
+                    andro_ok = True
+                    m = result.manifest
+                    m.package = a.get_package() or ""
+                    m.version_name = str(a.get_androidversion_name() or "")
+                    m.version_code = str(a.get_androidversion_code() or "")
+                    m.min_sdk = _safe_int(a.get_min_sdk_version())
+                    m.target_sdk = _safe_int(a.get_target_sdk_version())
+                    m.compile_sdk = _safe_int(a.get_attribute_value("manifest", "compileSdkVersion"))
+                    try:
+                        m.app_name = str(a.get_app_name() or "")
+                    except Exception as exc:
+                        logger.debug("Failed reading app_name from manifest: %s", exc)
+                        m.app_name = ""
+                    m.application_class = str(a.get_attribute_value("application", "name") or "")
+                    m.debuggable = bool(_parse_bool_attr(a.get_attribute_value("application", "debuggable"), False))
+                    m.allow_backup = bool(_parse_bool_attr(a.get_attribute_value("application", "allowBackup"), True))
+                    m.uses_cleartext_traffic = _parse_bool_attr(
+                        a.get_attribute_value("application", "usesCleartextTraffic"), None
+                    )
+                    m.network_security_config = str(
+                        a.get_attribute_value("application", "networkSecurityConfig") or ""
+                    )
+                    m.extract_native_libs = _parse_bool_attr(
+                        a.get_attribute_value("application", "extractNativeLibs"), None
+                    )
 
-                # Permissions
-                perms = sorted(set(a.get_permissions() or []))
-                result.permissions = [_classify_permission(p) for p in perms]
+                    # Permissions
+                    perms = sorted(set(a.get_permissions() or []))
+                    result.permissions = [_classify_permission(p) for p in perms]
 
-                # Components with exported & intent-filter analysis
-                self._extract_components_androguard(a, result)
-        except ImportError:
-            result.warnings.append(
-                "androguard not installed — manifest inspection used minimal binary fallback"
-            )
-        except Exception as exc:
-            result.warnings.append(f"androguard manifest parse fallback: {exc}")
+                    # Components with exported & intent-filter analysis
+                    self._extract_components_androguard(a, result)
+            except ImportError:
+                result.warnings.append(
+                    "androguard not installed — manifest inspection used minimal binary fallback"
+                )
+            except Exception as exc:
+                result.warnings.append(f"androguard manifest parse fallback: {exc}")
+
+        if not result.manifest.package:
+            result.manifest.package = get_package_name(apk_path) or ""
+        if not result.manifest.application_class and manifest_raw:
+            result.manifest.application_class = _extract_application_class_binary(zf, raw=manifest_raw) or ""
 
         if not andro_ok:
-            result.manifest.package = get_package_name(apk_path) or ""
             from unpack.engines.rescan import ComponentExtractor
+
             ext = ComponentExtractor()
             strings = ext.extract_manifest_strings(apk_path)
             for s in strings:
@@ -660,6 +711,8 @@ class ApkInspector:
                 if name.startswith(".") and result.manifest.package:
                     name = result.manifest.package + name
                 perm = el.get(f"{ns}permission") or ""
+                if not perm and comp_type == "provider":
+                    perm = el.get(f"{ns}readPermission") or el.get(f"{ns}writePermission") or ""
                 exported_raw = el.get(f"{ns}exported")
 
                 actions: list[str] = []
@@ -736,8 +789,11 @@ class ApkInspector:
             parts = entry.split("/")
             abi = parts[1] if len(parts) >= 3 else ""
             basename = parts[-1]
-            if not deep_elf:
+            try:
                 info_z = zf.getinfo(entry)
+            except KeyError:
+                continue
+            if not deep_elf:
                 result.native_libs.append(
                     NativeLibInfo(
                         name=basename,
@@ -747,9 +803,22 @@ class ApkInspector:
                     )
                 )
                 continue
-            try:
-                data = zf.read(entry)
-            except (KeyError, zipfile.BadZipFile, OSError):
+            data, err_reason = _bounded_zip_read(zf, entry, _MAX_INSPECT_ENTRY_BYTES)
+            if err_reason == "oversized":
+                result.warnings.append(f"Skipped deep ELF parse on oversized entry {entry}")
+                result.native_libs.append(
+                    NativeLibInfo(
+                        name=basename,
+                        path=entry,
+                        abi=abi,
+                        size_bytes=info_z.file_size,
+                    )
+                )
+                continue
+            if err_reason == "corrupt":
+                result.warnings.append(f"Skipped corrupt or tampered ELF entry {entry}")
+                continue
+            if data is None:
                 continue
             result.native_libs.append(
                 self._native.analyze_bytes(data, name=basename, abi=abi, path=entry)
@@ -760,13 +829,21 @@ class ApkInspector:
         zf: zipfile.ZipFile,
         entries: list[str],
         result: ApkInspectResult,
-    ) -> None:
+    ) -> list[tuple[str, bytes]]:
         dex_entries = sorted(e for e in entries if _DEX_ROOT_RE.match(e))
+        sampled: list[tuple[str, bytes]] = []
         for entry in dex_entries:
-            try:
-                data = zf.read(entry)
-            except (KeyError, zipfile.BadZipFile, OSError):
+            data, err_reason = _bounded_zip_read(zf, entry, _MAX_INSPECT_ENTRY_BYTES)
+            if err_reason == "oversized":
+                result.warnings.append(f"Skipped oversized DEX entry {entry}")
                 continue
+            if err_reason == "corrupt":
+                result.warnings.append(f"Skipped corrupt or tampered DEX entry {entry}")
+                continue
+            if data is None:
+                continue
+            if len(sampled) < 4:
+                sampled.append((entry, data[: 4 * 1024 * 1024]))
             vr = self._verifier.verify_bytes(data)
             version = data[4:7].decode("ascii", errors="replace") if len(data) >= 8 and data[:4] == b"dex\n" else ""
             result.dex_files.append(
@@ -786,6 +863,7 @@ class ApkInspector:
                     health_score=vr.health_score,
                 )
             )
+        return sampled
 
     @staticmethod
     def _evaluate_findings(result: ApkInspectResult) -> None:
@@ -800,7 +878,7 @@ class ApkInspector:
                     severity="high",
                     category="manifest",
                     title="Application is debuggable",
-                    description="android:debuggable=\"true\" allows arbitrary JDWP attachment and memory inspection on non-rooted devices.",
+                    description='android:debuggable="true" allows arbitrary JDWP attachment and memory inspection on non-rooted devices.',
                     evidence="AndroidManifest.xml: android:debuggable=true",
                     remediation="Remove android:debuggable or set it to false for release builds.",
                 )
@@ -815,7 +893,7 @@ class ApkInspector:
                     title="Application allows ADB backup",
                     description="android:allowBackup is enabled, potentially exposing private app data via adb backup on older Android versions.",
                     evidence="AndroidManifest.xml: android:allowBackup=true",
-                    remediation="Set android:allowBackup=\"false\" or define strict dataExtractionRules.",
+                    remediation='Set android:allowBackup="false" or define strict dataExtractionRules.',
                 )
             )
 
@@ -826,9 +904,9 @@ class ApkInspector:
                     severity="medium",
                     category="network",
                     title="Cleartext HTTP traffic explicitly permitted",
-                    description="android:usesCleartextTraffic=\"true\" allows unencrypted HTTP connections vulnerable to MitM.",
+                    description='android:usesCleartextTraffic="true" allows unencrypted HTTP connections vulnerable to MitM.',
                     evidence="AndroidManifest.xml: usesCleartextTraffic=true",
-                    remediation="Set android:usesCleartextTraffic=\"false\" and enforce TLS via networkSecurityConfig.",
+                    remediation='Set android:usesCleartextTraffic="false" and enforce TLS via networkSecurityConfig.',
                 )
             )
 
@@ -874,7 +952,8 @@ class ApkInspector:
         unprotected = result.components.unprotected_exported_count
         if unprotected > 0:
             samples = [
-                c.name for c in (
+                c.name
+                for c in (
                     result.components.activities
                     + result.components.services
                     + result.components.receivers
@@ -890,7 +969,23 @@ class ApkInspector:
                     title=f"{unprotected} exported component(s) without permission guard",
                     description="Exported components without an android:permission attribute can be invoked by arbitrary third-party apps.",
                     evidence=", ".join(samples),
-                    remediation="Set android:exported=\"false\" or protect sensitive components with signature-level permissions.",
+                    remediation='Set android:exported="false" or protect sensitive components with signature-level permissions.',
+                )
+            )
+
+        exposed_providers = [
+            p.name for p in result.components.providers if p.exported and not p.permission
+        ]
+        if exposed_providers:
+            findings.append(
+                SecurityFinding(
+                    rule_id="APK-COMP-002",
+                    severity="high",
+                    category="components",
+                    title=f"{len(exposed_providers)} unprotected exported ContentProvider(s)",
+                    description="World-accessible ContentProviders expose query/openFile URI surfaces to SQL injection and path traversal.",
+                    evidence=", ".join(exposed_providers[:5]),
+                    remediation='Set android:exported="false" or guard providers with android:readPermission / android:writePermission.',
                 )
             )
 
