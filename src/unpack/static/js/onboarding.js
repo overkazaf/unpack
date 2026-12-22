@@ -193,7 +193,7 @@
           </div>
           <div class="onboard-cap device">
             <div class="onboard-cap-title">
-              <span class="badge badge-violet">${esc(t("pipe.tag.device"))}</span>
+              <span class="badge badge-teal">${esc(t("pipe.tag.device"))}</span>
               <strong>${esc(t("onboard.cap_device_title"))}</strong>
             </div>
             <p>${esc(t("onboard.cap_device_desc"))}</p>

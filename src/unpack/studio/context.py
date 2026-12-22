@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import struct
 import tempfile
@@ -13,7 +14,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from unpack.studio.jobs import JobManager
+from unpack.studio.jobs import DEFAULT_JOB_TTL_SECONDS, JobManager
 from unpack.studio.schemas import (
     dir_fingerprint,
     file_sha256,
@@ -23,8 +24,10 @@ from unpack.studio.schemas import (
 from unpack.studio.security import (
     ALLOWED_UPLOAD_EXTS,
     discover_default_local_roots,
+    is_safe_subpath,
     is_valid_apk_zip,
     is_valid_dex_header,
+    resolve_allowed_local_path,
     safe_filename,
 )
 from unpack.studio.services.analysis import (
@@ -38,7 +41,27 @@ MAX_ARTIFACTS = 200
 MAX_INSPECT_LOCKS = 128
 DOCTOR_CACHE_TTL_SECONDS = 15.0
 
+MAX_SINGLE_DEX_BYTES = 128 * 1024 * 1024
+MAX_TOTAL_EXTRACTED_DEX_BYTES = 512 * 1024 * 1024
+
 logger = get_logger("unpack.studio.context")
+
+
+def _read_bounded_zip_entry(zf: zipfile.ZipFile, name: str, max_bytes: int = MAX_SINGLE_DEX_BYTES) -> bytes | None:
+    """Read a ZIP entry safely via bounded streaming to defeat spoofed-header deflate zip-bombs."""
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(name, "r") as fp:
+        while True:
+            chunk = fp.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                logger.warning("Rejected oversized ZIP DEX entry %s (> %d bytes)", name, max_bytes)
+                return None
+            chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _count_apk_dex(apk_path: Path) -> int:
@@ -83,6 +106,16 @@ def _relative_display_path(p: Path, roots: list[Path]) -> str:
     return p.name
 
 
+def _is_valid_sample_target(path: Path, kind: str) -> bool:
+    if kind == "dex_dir":
+        return path.is_dir()
+    if kind == "apk":
+        return is_valid_apk_zip(path)
+    if kind == "dex":
+        return is_valid_dex_header(path)
+    return False
+
+
 class StudioContext:
     """Encapsulates all runtime state, bounded caches, and stores for one Studio app instance."""
 
@@ -94,6 +127,7 @@ class StudioContext:
         max_artifacts: int = MAX_ARTIFACTS,
         max_dex_cache: int = MAX_DEX_CACHE,
         max_inspect_locks: int = MAX_INSPECT_LOCKS,
+        job_ttl_seconds: float = DEFAULT_JOB_TTL_SECONDS,
     ):
         from unpack.core.ai_engine import AIConfigStore
         from unpack.core.workspace_store import DEFAULT_WORKSPACE_ID, WorkspaceStore
@@ -135,7 +169,7 @@ class StudioContext:
         self.dex_sessions: OrderedDict[tuple[str, str], DexBrowserSession] = OrderedDict()
         self._doctor_cache: dict[str, Any] = {"ts": 0.0, "data": None}
 
-        self.job_mgr = JobManager(on_finish=self.persist_job_run)
+        self.job_mgr = JobManager(on_finish=self.persist_job_run, job_ttl_seconds=job_ttl_seconds)
         self.restore_workspace_samples(DEFAULT_WORKSPACE_ID)
 
     # ── Lifecycle & Health ──
@@ -161,16 +195,19 @@ class StudioContext:
             artifact_count = len(self.artifacts)
             dex_cache_count = len(self.dex_sessions)
         job_stats = self.job_mgr.stats()
+        ws_ok = True
         try:
             ws_count = len(self.ws_store.list_workspaces())
         except Exception:
             logger.debug("Failed to count workspaces for health endpoint", exc_info=True)
             ws_count = 1
+            ws_ok = False
         try:
             ai_configured = bool(self.ai_config_store.load().configured)
         except Exception:
             logger.debug("Failed to inspect AI config for health endpoint", exc_info=True)
             ai_configured = False
+        uploads_ok = self.uploads_dir.is_dir() and os.access(self.uploads_dir, os.W_OK)
         return {
             "uptime_seconds": round(time.monotonic() - self.started_mono, 2),
             "started_at": self.started_at,
@@ -181,8 +218,18 @@ class StudioContext:
             "active_workspace_id": self.active_ws_id(),
             "active_jobs": job_stats["active_jobs"],
             "total_jobs": job_stats["total_jobs"],
+            "completed_jobs": job_stats["completed_jobs"],
+            "failed_jobs": job_stats["failed_jobs"],
+            "cancelled_jobs": job_stats["cancelled_jobs"],
+            "sse_subscribers": job_stats["sse_subscribers"],
+            "readiness": {
+                "ready": bool(ws_ok and uploads_ok),
+                "workspace_db": ws_ok,
+                "uploads_writable": uploads_ok,
+            },
             "capabilities": {
                 "ai_configured": ai_configured,
+                "offline_ai_copilot": True,
                 "local_library_enabled": bool(self.allowed_local_roots),
                 "sse_streaming": True,
                 "persistent_workspaces": True,
@@ -262,8 +309,9 @@ class StudioContext:
             logger.debug("Failed to persist job run %s", job_snap.get("id"), exc_info=True)
 
     def restore_workspace_samples(self, ws_id: str) -> list[dict[str, Any]]:
-        """Load persisted samples for ``ws_id`` into the active vault (with SHA-256 auto-relocation)."""
+        """Load persisted samples for ``ws_id`` into the active vault (sandboxed + SHA-256 auto-relocation)."""
         persisted = self.ws_store.list_samples(workspace_id=ws_id)
+        sandbox_roots = [*self.allowed_local_roots, self.workspace_root]
         with self.lock:
             self._active_workspace_id = ws_id
             self.samples.clear()
@@ -275,44 +323,51 @@ class StudioContext:
                 p_obj: Path | None = None
                 file_ok = False
                 if raw_src:
-                    cand = Path(raw_src)
-                    if cand.exists():
-                        p_obj = cand
+                    allowed_cand = resolve_allowed_local_path(raw_src, sandbox_roots)
+                    if allowed_cand is not None and _is_valid_sample_target(allowed_cand, kind):
+                        p_obj = allowed_cand
                         file_ok = True
 
                 # Auto-relocate local-library samples when workspace/repo directory was moved
                 if not file_ok and self.allowed_local_roots:
-                    target_name = Path(raw_src).name if raw_src else str(item.get("filename") or "")
+                    target_name = safe_filename(
+                        Path(raw_src).name if raw_src else str(item.get("filename") or ""),
+                        "",
+                    )
                     expected_sha = str(item.get("sha256") or "")
                     if target_name:
                         for root in self.allowed_local_roots:
-                            relocated = root / target_name
-                            if not relocated.exists():
+                            relocated = resolve_allowed_local_path(str(root / target_name), self.allowed_local_roots)
+                            if relocated is None or not _is_valid_sample_target(relocated, kind):
                                 continue
-                            if kind == "dex_dir" and relocated.is_dir():
-                                p_obj = relocated.resolve()
+                            if kind == "dex_dir":
+                                p_obj = relocated
                                 raw_src = str(p_obj)
                                 file_ok = True
                                 break
-                            if kind in {"apk", "dex"} and relocated.is_file():
-                                if not expected_sha or file_sha256(relocated) == expected_sha:
-                                    p_obj = relocated.resolve()
-                                    raw_src = str(p_obj)
-                                    file_ok = True
-                                    break
+                            if kind in {"apk", "dex"} and (
+                                not expected_sha or file_sha256(relocated) == expected_sha
+                            ):
+                                p_obj = relocated
+                                raw_src = str(p_obj)
+                                file_ok = True
+                                break
 
                 dex_cnt = 0
                 if file_ok and p_obj is not None:
                     if kind == "dex":
                         dex_cnt = 1
                     elif kind == "dex_dir":
-                        dex_cnt = len([p for p in p_obj.glob("*.dex") if p.is_file()])
+                        dex_cnt = len(
+                            [p for p in p_obj.glob("*.dex") if p.is_file() and is_safe_subpath(p, p_obj)]
+                        )
                     elif kind == "apk":
                         dex_cnt = _count_apk_dex(p_obj)
                 elif item.get("inspect_result") and isinstance(item["inspect_result"], dict):
                     dex_cnt = len(item["inspect_result"].get("dex_files") or [])
 
-                work_dir = self.uploads_dir / f"restored_{sid}"
+                safe_sid = safe_filename(sid, uuid.uuid4().hex[:16])
+                work_dir = self.uploads_dir / f"restored_{safe_sid}"
                 work_dir.mkdir(parents=True, exist_ok=True)
                 repair_diffs = item.get("repair_result")
                 verify_res = None
@@ -331,7 +386,7 @@ class StudioContext:
                     "kind": kind,
                     "source": "local" if file_ok else "saved",
                     "path": p_obj,
-                    "source_path": raw_src,
+                    "source_path": raw_src if file_ok else "",
                     "file_available": file_ok,
                     "work_dir": work_dir,
                     "display_path": (
@@ -432,6 +487,8 @@ class StudioContext:
     def public_sample(self, s: dict[str, Any], include_details: bool = False) -> dict[str, Any]:
         file_ok = self.sample_file_exists(s)
         ai_list = s.get("ai_analyses") or []
+        scan_res = s.get("scan_result") or {}
+        insp_res = s.get("inspect_result") or {}
         out: dict[str, Any] = {
             "id": s["id"],
             "workspace_id": s.get("workspace_id") or self.active_ws_id(),
@@ -446,10 +503,13 @@ class StudioContext:
             "created_at": s["created_at"],
             "updated_at": s.get("updated_at") or s["created_at"],
             "dex_count": s.get("dex_count", 0),
-            "packer": (s.get("scan_result") or {}).get("packer_name"),
-            "protection_level": (s.get("scan_result") or {}).get("protection_level"),
-            "risk_score": (s.get("inspect_result") or {}).get("risk_score")
-            or (s.get("scan_result") or {}).get("risk_score"),
+            "packer": scan_res.get("packer_name"),
+            "protection_level": scan_res.get("protection_level"),
+            "confidence_tier": scan_res.get("confidence_tier"),
+            "anti_frida_risk": scan_res.get("anti_frida_risk"),
+            "detected_frameworks": list(scan_res.get("detected_frameworks") or insp_res.get("frameworks") or []),
+            "native_obfuscators": list(scan_res.get("native_obfuscators") or []),
+            "risk_score": insp_res.get("risk_score") or scan_res.get("risk_score"),
             "last_job_id": s.get("last_job_id"),
             "has_scan": s.get("scan_result") is not None,
             "has_inspect": s.get("inspect_result") is not None,
@@ -552,6 +612,10 @@ class StudioContext:
             ext = resolved.suffix.lower()
             if ext not in ALLOWED_UPLOAD_EXTS:
                 raise ValueError("Local sample must be an .apk, .dex, or DEX directory")
+            if ext == ".apk" and not is_valid_apk_zip(resolved):
+                raise ValueError(f"'{resolved.name}' is not a valid APK archive")
+            if ext == ".dex" and not is_valid_dex_header(resolved):
+                raise ValueError(f"'{resolved.name}' does not have a valid DEX/CDEX header")
             sha = file_sha256(resolved)
             total_size = resolved.stat().st_size
             kind = "apk" if ext == ".apk" else "dex"
@@ -674,8 +738,10 @@ class StudioContext:
             entries.append(_dex_quick_meta(path.name, raw))
         elif kind == "dex_dir":
             for p in sorted(path.glob("*.dex")):
-                if p.is_file():
-                    entries.append(_dex_quick_meta(p.name, p.read_bytes()[:0x70], full_size=p.stat().st_size))
+                if p.is_file() and is_safe_subpath(p, path):
+                    with open(p, "rb") as fp:
+                        head = fp.read(0x70)
+                    entries.append(_dex_quick_meta(p.name, head, full_size=p.stat().st_size))
         elif kind == "apk":
             with zipfile.ZipFile(path, "r") as zf:
                 dex_names = sorted(n for n in zf.namelist() if n.endswith(".dex") and "/" not in n)
@@ -697,14 +763,14 @@ class StudioContext:
         if kind == "dex":
             return path.read_bytes() if path.name == safe else None
         if kind == "dex_dir":
-            target = (path / safe).resolve()
-            if target.is_relative_to(path.resolve()) and target.is_file():
+            target = path / safe
+            if is_safe_subpath(target, path) and target.is_file():
                 return target.read_bytes()
             return None
         if kind == "apk":
             with zipfile.ZipFile(path, "r") as zf:
                 if safe in zf.namelist():
-                    return zf.read(safe)
+                    return _read_bounded_zip_entry(zf, safe, max_bytes=MAX_SINGLE_DEX_BYTES)
         return None
 
     def get_dex_browser(self, sample: dict[str, Any], dex_name: str) -> DexBrowserSession | None:
@@ -741,21 +807,30 @@ class StudioContext:
 
         if kind == "dex":
             if wanted is None or path.name in wanted:
-                dst = target_dir / path.name
+                dst = target_dir / safe_filename(path.name, "classes.dex")
                 shutil.copy2(path, dst)
                 out.append(dst)
         elif kind == "dex_dir":
             for p in sorted(path.glob("*.dex")):
-                if p.is_file() and (wanted is None or p.name in wanted):
-                    dst = target_dir / p.name
+                if p.is_file() and is_safe_subpath(p, path) and (wanted is None or p.name in wanted):
+                    dst = target_dir / safe_filename(p.name, "classes.dex")
                     shutil.copy2(p, dst)
                     out.append(dst)
         elif kind == "apk":
+            total_written = 0
             with zipfile.ZipFile(path, "r") as zf:
                 for name in sorted(zf.namelist()):
-                    if name.endswith(".dex") and "/" not in name:
-                        if wanted is None or name in wanted:
-                            dst = target_dir / safe_filename(name, "classes.dex")
-                            dst.write_bytes(zf.read(name))
-                            out.append(dst)
+                    if name.endswith(".dex") and "/" not in name and (wanted is None or name in wanted):
+                        remaining = MAX_TOTAL_EXTRACTED_DEX_BYTES - total_written
+                        if remaining <= 0:
+                            break
+                        payload = _read_bounded_zip_entry(
+                            zf, name, max_bytes=min(MAX_SINGLE_DEX_BYTES, remaining)
+                        )
+                        if payload is None:
+                            continue
+                        dst = target_dir / safe_filename(name, "classes.dex")
+                        dst.write_bytes(payload)
+                        total_written += len(payload)
+                        out.append(dst)
         return out

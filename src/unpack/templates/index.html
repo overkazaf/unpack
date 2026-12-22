@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="UNPACK Studio — Commercial Android APK Packer Analysis, Dalvik Bytecode Disassembly, DEX Repair &amp; Automated Reverse-Engineering Workbench.">
 <title>UNPACK Studio — Android Security &amp; Reverse-Engineering Workbench</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/css/studio.css">
@@ -14,7 +16,7 @@
   <aside class="nav-rail" id="navRail" aria-label="Primary Navigation">
     <div class="brand-bar">
       <div class="brand-logo" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
           <path d="M12 22V12"/>
           <path d="M3 7l9 5 9-5"/>
@@ -31,70 +33,79 @@
     <!-- Persistent Workspace Switcher -->
     <div id="workspaceSidebarHost"></div>
 
-    <nav class="nav-groups">
+    <nav class="nav-groups" aria-label="Workbench Views">
       <div class="nav-group-label" data-i18n="nav.group.intake">Intake</div>
-      <button class="nav-item active" data-view="samples" type="button">
+      <button class="nav-item active" id="navBtnSamples" data-view="samples" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
-        <span data-i18n="nav.samples">Samples &amp; Intake</span>
+        <span class="nav-label" data-i18n="nav.samples">Samples &amp; Intake</span>
         <span class="nav-pill mono" id="navSampleCount">0</span>
       </button>
 
       <div class="nav-group-label" data-i18n="nav.group.analysis">Analysis</div>
-      <button class="nav-item" data-view="overview" type="button">
+      <button class="nav-item" id="navBtnOverview" data-view="overview" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <span data-i18n="nav.overview">Scan &amp; Intelligence</span>
+        <span class="nav-label" data-i18n="nav.overview">Scan &amp; Intelligence</span>
+        <kbd class="nav-kbd mono">2</kbd>
       </button>
-      <button class="nav-item" data-view="inspector" type="button">
+      <button class="nav-item" id="navBtnInspector" data-view="inspector" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-        <span data-i18n="nav.inspector">APK &amp; DEX Inspector</span>
+        <span class="nav-label" data-i18n="nav.inspector">APK &amp; DEX Inspector</span>
+        <kbd class="nav-kbd mono">3</kbd>
       </button>
-      <button class="nav-item" data-view="vmp" type="button">
+      <button class="nav-item" id="navBtnVmp" data-view="vmp" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
-        <span data-i18n="nav.vmp">VMP &amp; Native Studio</span>
+        <span class="nav-label" data-i18n="nav.vmp">VMP &amp; Native Studio</span>
+        <kbd class="nav-kbd mono">4</kbd>
       </button>
 
       <div class="nav-group-label" data-i18n="nav.group.engineering">Engineering</div>
-      <button class="nav-item" data-view="repair" type="button">
+      <button class="nav-item" id="navBtnRepair" data-view="repair" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-        <span data-i18n="nav.repair">Repair &amp; Verify Lab</span>
+        <span class="nav-label" data-i18n="nav.repair">Repair &amp; Verify Lab</span>
+        <kbd class="nav-kbd mono">5</kbd>
       </button>
-      <button class="nav-item" data-view="pipeline" type="button">
+      <button class="nav-item" id="navBtnPipeline" data-view="pipeline" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-        <span data-i18n="nav.pipeline">Pipeline Studio</span>
+        <span class="nav-label" data-i18n="nav.pipeline">Pipeline Studio</span>
+        <kbd class="nav-kbd mono">6</kbd>
       </button>
-      <button class="nav-item" data-view="reports" type="button">
+      <button class="nav-item" id="navBtnReports" data-view="reports" type="button">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-        <span data-i18n="nav.reports">Reports &amp; Export</span>
+        <span class="nav-label" data-i18n="nav.reports">Reports &amp; Export</span>
+        <kbd class="nav-kbd mono">7</kbd>
       </button>
     </nav>
 
     <div class="nav-footer" id="tourGlobalControls">
-      <button class="env-status-btn" id="btnOpenDoctor" type="button" data-i18n-title="nav.doctor" title="Open Environment Diagnostics">
+      <button class="env-status-btn" id="btnOpenDoctor" type="button" data-i18n-title="nav.doctor" title="Environment Doctor">
         <span class="status-dot warn" id="doctorDot"></span>
         <span class="env-status-label" id="doctorLabel" data-i18n="nav.doctor">Environment Doctor</span>
         <span class="env-status-meta mono" id="doctorEnginesMeta">--</span>
       </button>
-      <button class="env-status-btn" id="btnSidebarAiSettings" type="button" data-action="open-ai-settings">
+      <button class="env-status-btn" id="btnSidebarAiSettings" type="button" data-action="open-ai-settings" data-i18n-title="ai.modal.title">
         <span class="status-dot warn" data-ai-dot></span>
-        <span class="env-status-label" data-i18n="ai.nav_btn">AI Model</span>
+        <span class="env-status-label" data-i18n="ai.nav_btn">AI Copilot</span>
         <span class="env-status-meta mono" data-ai-status-text>--</span>
       </button>
       <div class="nav-footer-actions">
-        <button class="icon-pill-btn" id="btnSidebarGuide" type="button" data-action="open-welcome">
-          <span>✦</span>
+        <button class="icon-pill-btn" id="btnSidebarGuide" type="button" data-action="open-welcome" data-i18n-title="palette.cmd.guide">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
           <span data-i18n="nav.guide">Guide</span>
         </button>
         <div class="lang-toggle-group" role="group" aria-label="Language Switcher" data-i18n-title="ctx.lang_switch_title">
-          <button class="lang-pill" type="button" data-action="set-lang" data-lang="zh" data-lang-pill="zh">中</button>
-          <button class="lang-pill" type="button" data-action="set-lang" data-lang="en" data-lang-pill="en">EN</button>
+          <button class="lang-pill" id="btnLangZhRail" type="button" data-action="set-lang" data-lang="zh" data-lang-pill="zh">中</button>
+          <button class="lang-pill" id="btnLangEnRail" type="button" data-action="set-lang" data-lang="en" data-lang-pill="en">EN</button>
         </div>
       </div>
       <div class="nav-footer-actions">
-        <button class="icon-pill-btn" id="btnCmdPalette" type="button" title="Command Palette (Cmd+K)">
+        <button class="icon-pill-btn" id="btnCmdPalette" type="button" data-i18n-title="nav.command_tip" title="Command Palette (Cmd/Ctrl+K)">
           <span data-i18n="nav.command">Command</span>
           <kbd class="mono">⌘K</kbd>
         </button>
-        <button class="icon-pill-btn" id="btnThemeToggle" type="button" title="Toggle Dark / Light Theme" aria-label="Toggle theme">
+        <button class="icon-pill-btn icon-pill-compact" id="btnShortcutsModal" type="button" data-action="open-shortcuts" data-i18n-title="shortcuts.title" title="Keyboard Shortcuts (?)" aria-label="Keyboard shortcuts">
+          <kbd class="mono">?</kbd>
+        </button>
+        <button class="icon-pill-btn icon-pill-compact" id="btnThemeToggle" type="button" data-i18n-title="palette.cmd.theme" title="Toggle Dark / Light Theme" aria-label="Toggle theme">
           <span id="themeLabel">Light</span>
         </button>
       </div>
@@ -119,16 +130,21 @@
       </div>
 
       <div class="context-actions">
+        <button class="btn btn-subtle btn-sm ctx-palette-trigger" id="btnTopPalette" type="button" data-action="open-palette" data-i18n-title="nav.command_tip">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span data-i18n="nav.command">Command</span>
+          <kbd class="kbd-inline mono">⌘K</kbd>
+        </button>
         <div class="lang-toggle-group compact" role="group" aria-label="Language Switcher" data-i18n-title="ctx.lang_switch_title">
-          <button class="lang-pill" type="button" data-action="set-lang" data-lang="zh" data-lang-pill="zh">中</button>
-          <button class="lang-pill" type="button" data-action="set-lang" data-lang="en" data-lang-pill="en">EN</button>
+          <button class="lang-pill" id="btnLangZhTop" type="button" data-action="set-lang" data-lang="zh" data-lang-pill="zh">中</button>
+          <button class="lang-pill" id="btnLangEnTop" type="button" data-action="set-lang" data-lang="en" data-lang-pill="en">EN</button>
         </div>
         <button class="btn btn-subtle btn-sm" id="btnTopAiSettings" type="button" data-action="open-ai-settings">
           <span class="status-dot warn" data-ai-dot></span>
-          <span data-i18n="ai.nav_btn">AI Model</span>
+          <span data-i18n="ai.nav_btn">AI Copilot</span>
         </button>
         <button class="btn btn-subtle btn-sm" id="btnTopGuide" type="button" data-action="open-welcome">
-          <span>✦</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
           <span data-i18n="ctx.guide">Guide</span>
         </button>
         <button class="btn btn-subtle btn-sm" id="btnQuickScan" type="button" disabled data-i18n="ctx.quick_scan">Scan</button>
@@ -158,6 +174,7 @@
         <span class="badge badge-muted mono" id="drawerLiveBadge">IDLE</span>
       </div>
       <div class="drawer-actions">
+        <button class="btn btn-ghost btn-xs" id="btnCleanupJobs" type="button" data-action="cleanup-jobs" data-i18n="drawer.clear_finished">Clear Finished</button>
         <button class="btn btn-ghost btn-xs" id="btnRefreshJobs" type="button" data-i18n="common.refresh">Refresh</button>
         <button class="btn btn-ghost btn-xs" id="btnCloseDrawer" type="button" aria-label="Close Task Manager">✕</button>
       </div>
@@ -167,7 +184,7 @@
     </div>
   </aside>
 
-  <!-- Modal Backdrop (Doctor / Workspaces / AI Settings) -->
+  <!-- Modal Backdrop (Doctor / Workspaces / AI Settings / Shortcuts) -->
   <div class="modal-backdrop" id="modalBackdrop" hidden>
     <div class="modal-dialog" id="modalDialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header">
@@ -199,11 +216,17 @@
   <div class="palette-backdrop" id="paletteBackdrop" hidden>
     <div class="palette-box" role="dialog" aria-modal="true" aria-label="Command Palette">
       <div class="palette-input-wrap">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input type="text" id="paletteInput" data-i18n-placeholder="palette.ph" placeholder="Jump to workspace, sample, local APK, or action..." autocomplete="off">
         <kbd class="mono">ESC</kbd>
       </div>
       <div class="palette-list" id="paletteList"></div>
+      <div class="palette-footer mono">
+        <span><kbd>↑↓</kbd> <span data-i18n="palette.hint.nav">Navigate</span></span>
+        <span><kbd>↵</kbd> <span data-i18n="palette.hint.run">Execute</span></span>
+        <span><kbd>/</kbd> <span data-i18n="palette.hint.filter">Quick Filter</span></span>
+        <span><kbd>?</kbd> <span data-i18n="palette.hint.shortcuts">Shortcuts</span></span>
+      </div>
     </div>
   </div>
 

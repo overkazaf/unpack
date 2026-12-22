@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import logging
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,6 +11,7 @@ from flask import jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from unpack.logging_config import get_logger
+from unpack.studio.security import is_safe_subpath
 from unpack.utils.fs import file_sha256
 
 if TYPE_CHECKING:
@@ -18,6 +19,20 @@ if TYPE_CHECKING:
 
 ALLOWED_ENGINES: frozenset[str] = frozenset({"", "memory", "frida", "ebpf"})
 ALLOWED_START_FROM: frozenset[str] = frozenset({"scan", "scan_only", "dumping", "repairing"})
+ALLOWED_STRING_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "",
+        "all",
+        "url",
+        "ip",
+        "domain",
+        "secret",
+        "anti_analysis",
+        "weak_crypto",
+        "dynamic_loading",
+        "plain",
+    }
+)
 PIPELINE_MODES: tuple[str, ...] = ("offline_audit", "repair_repack", "device_standard", "device_deep")
 MAX_WORKSPACE_IMPORT_BYTES: int = 10 * 1024 * 1024  # 10 MB cap for workspace JSON import
 
@@ -28,11 +43,12 @@ def utc_now_iso() -> str:
 
 def dir_fingerprint(dir_path: Path) -> tuple[str, int, int]:
     """Compute a deterministic hash, total byte size, and dex count for a DEX dir."""
-    import hashlib
-
     h = hashlib.sha256()
     total_size = 0
-    dex_files = sorted(p for p in dir_path.glob("*.dex") if p.is_file())
+    resolved_root = dir_path.resolve()
+    dex_files = sorted(
+        p for p in dir_path.glob("*.dex") if p.is_file() and is_safe_subpath(p, resolved_root)
+    )
     for p in dex_files:
         st = p.stat()
         total_size += st.st_size
@@ -89,10 +105,26 @@ def validate_dex_names(raw: Any) -> list[str] | None:
         raise ValueError("'dex_names' must be a list of filenames")
     cleaned: list[str] = []
     for item in raw:
-        if not isinstance(item, str) or not item.strip() or "/" in item or "\\" in item or "\x00" in item:
+        if (
+            not isinstance(item, str)
+            or not item.strip()
+            or "/" in item
+            or "\\" in item
+            or "\x00" in item
+            or item.strip() in {".", ".."}
+        ):
             raise ValueError(f"Invalid DEX filename in 'dex_names': {item!r}")
         cleaned.append(item.strip())
     return cleaned
+
+
+def validate_string_category(raw: Any) -> str:
+    cat = str(raw or "").strip().lower()
+    if cat not in ALLOWED_STRING_CATEGORIES:
+        raise ValueError(
+            f"Invalid category: {cat!r}. Must be one of: url, ip, domain, secret, anti_analysis, weak_crypto, dynamic_loading, plain"
+        )
+    return "" if cat == "all" else cat
 
 
 def validate_engine(raw: Any) -> str:
@@ -186,3 +218,26 @@ def register_error_handlers(app: Flask, version: str) -> None:
                 code = code.value
             return api_error(str(e), str(code), 500)
         return render_template("index.html", version=version), 500
+
+
+__all__ = [
+    "ALLOWED_ENGINES",
+    "ALLOWED_START_FROM",
+    "ALLOWED_STRING_CATEGORIES",
+    "MAX_WORKSPACE_IMPORT_BYTES",
+    "PIPELINE_MODES",
+    "api_error",
+    "dir_fingerprint",
+    "file_sha256",
+    "get_logger",
+    "normalize_lang",
+    "parse_bool",
+    "parse_int",
+    "register_error_handlers",
+    "utc_now_iso",
+    "validate_dex_names",
+    "validate_engine",
+    "validate_pipeline_mode",
+    "validate_start_from",
+    "validate_string_category",
+]

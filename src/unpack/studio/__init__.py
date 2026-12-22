@@ -12,7 +12,7 @@ from flask import Flask
 
 import unpack as unpack_pkg
 from unpack.studio.context import MAX_ARTIFACTS, MAX_DEX_CACHE, MAX_INSPECT_LOCKS, StudioContext
-from unpack.studio.jobs import JobManager, MAX_JOBS_RETAINED
+from unpack.studio.jobs import DEFAULT_JOB_TTL_SECONDS, MAX_JOBS_RETAINED, JobManager
 from unpack.studio.routes import register_blueprints
 from unpack.studio.schemas import register_error_handlers
 from unpack.studio.security import ALLOWED_UPLOAD_EXTS, register_security_middleware
@@ -28,6 +28,7 @@ def create_app(
     max_artifacts: int = MAX_ARTIFACTS,
     max_dex_cache: int = MAX_DEX_CACHE,
     max_inspect_locks: int = MAX_INSPECT_LOCKS,
+    job_ttl_seconds: float = DEFAULT_JOB_TTL_SECONDS,
 ) -> Flask:
     """Create and configure the UNPACK Studio Flask application."""
     pkg_dir = Path(__file__).resolve().parents[1]
@@ -49,6 +50,7 @@ def create_app(
         max_artifacts=max_artifacts,
         max_dex_cache=max_dex_cache,
         max_inspect_locks=max_inspect_locks,
+        job_ttl_seconds=job_ttl_seconds,
     )
 
     atexit.register(ctx.cleanup)
@@ -73,6 +75,7 @@ def main() -> None:
 __all__ = [
     "ALLOWED_UPLOAD_EXTS",
     "APP_VERSION",
+    "DEFAULT_JOB_TTL_SECONDS",
     "JobManager",
     "MAX_ARTIFACTS",
     "MAX_DEX_CACHE",

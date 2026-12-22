@@ -1,4 +1,4 @@
-"""Core analysis, DEX browsing, verification, repair, and VMP/Xref services."""
+"""Core analysis, DEX browsing, verification, repair, and VMP/Xref/IOC services."""
 
 from __future__ import annotations
 
@@ -138,14 +138,107 @@ def analyze_xref_dex_bytes(dex_bytes: bytes, limit: int = 100) -> dict[str, Any]
     return XrefBuilder().build(dex_bytes).summary(limit=limit)
 
 
+_ALL_EXTENDED_IOC_CATEGORIES: tuple[str, ...] = (
+    "secret",
+    "url",
+    "anti_analysis",
+    "ip",
+    "weak_crypto",
+    "dynamic_loading",
+    "domain",
+)
+
+
+def aggregate_ioc_items(
+    dex_browsers: Iterable[tuple[str, DexBrowserSession]],
+    *,
+    query: str = "",
+    category: str = "",
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Scan DEX string pools via ``classify_ioc`` for high-signal threat indicators."""
+    target_cats = (
+        (category,)
+        if category in _ALL_EXTENDED_IOC_CATEGORIES
+        else _ALL_EXTENDED_IOC_CATEGORIES
+    )
+    counts = dict.fromkeys(_ALL_EXTENDED_IOC_CATEGORIES, 0)
+    severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
+    items: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for dex_name, browser in dex_browsers:
+        for cat in target_cats:
+            hits = browser.search_strings(query=query, category=cat, limit=limit)
+            for h in hits:
+                val = str(h.get("value") or "")
+                ext_cat = str(h.get("extended_category") or h.get("category") or cat)
+                dedup_key = (ext_cat, val)
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                counts[ext_cat] = counts.get(ext_cat, 0) + 1
+                sev = str(h.get("severity") or "medium").lower()
+                if sev in severity_counts:
+                    severity_counts[sev] += 1
+                if len(items) < limit:
+                    items.append(
+                        {
+                            "dex": dex_name,
+                            "index": h.get("index", 0),
+                            "category": ext_cat,
+                            "base_category": h.get("base_category") or ext_cat,
+                            "subcategory": h.get("subcategory") or "",
+                            "severity": sev,
+                            "confidence": h.get("confidence", 0.9),
+                            "value": val,
+                            "length": len(val),
+                        }
+                    )
+    return {
+        "total": sum(counts.values()),
+        "counts": counts,
+        "severity_counts": severity_counts,
+        "items": items,
+    }
+
+
+class InvalidDexError(ValueError):
+    """Raised when a DEX binary is encrypted, truncated, or structurally malformed."""
+
+
+def validate_parseable_dex_bytes(dex_bytes: bytes, name: str = "classes.dex") -> None:
+    """Ensure ``dex_bytes`` has a non-truncated, structurally sane DEX/CDEX header before parsing."""
+    import struct
+
+    if len(dex_bytes) < 0x40 or dex_bytes[:4] not in (b"dex\n", b"cdex"):
+        raise InvalidDexError(
+            f"DEX '{name}' does not have a valid DEX/CDEX header (encrypted or truncated)"
+        )
+    if dex_bytes[:4] == b"dex\n":
+        if len(dex_bytes) < 0x70:
+            raise InvalidDexError(f"DEX '{name}' is truncated ({len(dex_bytes)} < 112 bytes)")
+        endian_tag = struct.unpack_from("<I", dex_bytes, 40)[0]
+        if endian_tag not in (0x12345678, 0x78563412):
+            raise InvalidDexError(
+                f"DEX '{name}' has invalid endian_tag 0x{endian_tag:08x} (encrypted or corrupted header)"
+            )
+
+
 class DexBrowserSession:
     """Thin UI-normalized facade over ``unpack.analysis.dex_inspector.DexInspector``."""
 
     def __init__(self, dex_bytes: bytes, name: str):
         from unpack.analysis.dex_inspector import DexInspector
 
+        validate_parseable_dex_bytes(dex_bytes, name=name)
         self.name = name
-        self._inspector = DexInspector.from_bytes(dex_bytes, name=name)
+        try:
+            self._inspector = DexInspector.from_bytes(dex_bytes, name=name)
+        except Exception as exc:
+            raise InvalidDexError(
+                f"DEX '{name}' is encrypted, truncated, or structurally malformed: {exc}"
+            ) from exc
 
     def summary(self) -> dict[str, Any]:
         return self._inspector.summary().to_dict()
@@ -212,8 +305,14 @@ class DexBrowserSession:
         if res is None:
             return None
         d = res.to_dict()
+        cls_info = self._inspector.inspect_class(class_name)
+        if cls_info is not None:
+            d["class_descriptor"] = cls_info.descriptor
+        else:
+            d["class_descriptor"] = (
+                class_name if class_name.startswith("L") and class_name.endswith(";") else f"L{class_name.replace('.', '/')};"
+            )
         if "code_off" not in d:
-            cls_info = self._inspector.inspect_class(class_name)
             code_off = 0
             if cls_info is not None:
                 for m in cls_info.methods:
@@ -251,12 +350,20 @@ class DexBrowserSession:
         d["instructions"] = norm_insns
         return d
 
-    def search_strings(self, query: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    def search_strings(self, query: str = "", limit: int = 100, category: str = "") -> list[dict[str, Any]]:
+        from unpack.analysis.ioc import classify_ioc
+
         out = []
-        for hit in self._inspector.search_strings(query=query, limit=limit):
+        for hit in self._inspector.search_strings(query=query, category=category, limit=limit):
             h = hit.to_dict()
             val = h.get("value", "")
             idx = h.get("string_idx", h.get("index", 0))
+            finding = classify_ioc(val)
+            base_cat = finding.category if finding else h.get("category", "plain")
+            ext_cat = finding.extended_category if finding else base_cat
+            subcat = finding.subcategory if finding else h.get("subcategory", "")
+            sev = finding.severity if finding else h.get("severity", "info")
+            conf = round(finding.confidence, 2) if finding else 0.0
             out.append(
                 {
                     **h,
@@ -264,7 +371,12 @@ class DexBrowserSession:
                     "string_idx": idx,
                     "value": val,
                     "length": len(val),
-                    "category": h.get("category", "plain"),
+                    "category": ext_cat,
+                    "base_category": base_cat,
+                    "extended_category": ext_cat,
+                    "subcategory": subcat,
+                    "severity": sev,
+                    "confidence": conf,
                 }
             )
         return out

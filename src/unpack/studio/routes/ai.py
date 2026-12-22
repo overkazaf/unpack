@@ -6,7 +6,7 @@ from flask import Blueprint, jsonify, request
 
 from unpack.studio.routes import get_ctx
 from unpack.studio.schemas import api_error, normalize_lang, parse_bool, parse_int
-from unpack.studio.services.analysis import scan_apk_rich
+from unpack.studio.services.analysis import InvalidDexError, scan_apk_rich
 
 bp = Blueprint("studio_ai", __name__)
 
@@ -18,7 +18,12 @@ def api_v1_ai_config_get():
     from unpack.core.ai_engine import list_provider_presets
 
     cfg = get_ctx().ai_config_store.load()
-    return jsonify(config=cfg.to_public_dict(), presets=list_provider_presets())
+    return jsonify(
+        config=cfg.to_public_dict(),
+        presets=list_provider_presets(),
+        offline_copilot_available=True,
+        default_fallback_provider="offline",
+    )
 
 
 @bp.put("/api/v1/ai/config")
@@ -31,16 +36,18 @@ def api_v1_ai_config_put():
         cfg = get_ctx().ai_config_store.update(body, clear_api_key=clear_key)
     except (ValueError, TypeError) as exc:
         return api_error(str(exc), "BAD_REQUEST", 400)
-    return jsonify(config=cfg.to_public_dict(), presets=list_provider_presets())
+    return jsonify(
+        config=cfg.to_public_dict(),
+        presets=list_provider_presets(),
+        offline_copilot_available=True,
+        default_fallback_provider="offline",
+    )
 
 
 @bp.post("/api/v1/ai/test")
 def api_v1_ai_test():
-    from unpack.core.ai_engine import (
-        AIConfig,
-        is_masked_api_key,
-        test_connection as ai_test_connection,
-    )
+    from unpack.core.ai_engine import AIConfig, is_masked_api_key
+    from unpack.core.ai_engine import test_connection as ai_test_connection
 
     ctx = get_ctx()
     body = request.get_json(silent=True) or {}
@@ -52,6 +59,12 @@ def api_v1_ai_test():
         for k in ("enabled", "provider", "base_url", "model", "temperature", "max_tokens", "timeout_seconds"):
             if k in override and override[k] is not None:
                 merged[k] = override[k]
+        if override.get("provider"):
+            # Reset base_url/model to preset defaults when switching provider without explicit URL/model
+            if "base_url" not in override or not override.get("base_url"):
+                merged["base_url"] = ""
+            if "model" not in override or not override.get("model"):
+                merged["model"] = ""
         incoming_key = str(override.get("api_key") or "").strip()
         if parse_bool(override.get("clear_api_key"), default=False):
             merged["api_key"] = ""
@@ -85,7 +98,7 @@ def api_v1_sample_ai_history(sample_id: str):
 
 @bp.post("/api/v1/samples/<sample_id>/ai/<module>")
 def api_v1_sample_ai_analyze(sample_id: str, module: str):
-    from unpack.core.ai_engine import AIAnalyzer
+    from unpack.core.ai_engine import AIAnalyzer, AIConfig
     from unpack.core.errors import UnpackError
 
     ctx = get_ctx()
@@ -98,7 +111,16 @@ def api_v1_sample_ai_analyze(sample_id: str, module: str):
 
     body = request.get_json(silent=True) or {}
     lang = normalize_lang(body.get("lang", "zh"))
-    analyzer = AIAnalyzer(config_store=ctx.ai_config_store)
+    req_provider = str(body.get("provider") or "").strip().lower()
+    offline_fallback = parse_bool(body.get("offline_fallback"), default=False)
+    stored_cfg = ctx.ai_config_store.load()
+
+    if req_provider == "offline" or (
+        offline_fallback and stored_cfg.enabled and not stored_cfg.is_configured()
+    ):
+        analyzer = AIAnalyzer(config=AIConfig(enabled=True, provider="offline"), offline_fallback=True)
+    else:
+        analyzer = AIAnalyzer(config_store=ctx.ai_config_store, offline_fallback=offline_fallback)
 
     try:
         if mod == "scan":
@@ -144,7 +166,10 @@ def api_v1_sample_ai_analyze(sample_id: str, module: str):
                         "BAD_REQUEST",
                         400,
                     )
-                browser = ctx.get_dex_browser(sample, dex_name)
+                try:
+                    browser = ctx.get_dex_browser(sample, dex_name)
+                except InvalidDexError as exc:
+                    return api_error(str(exc), "INVALID_DEX", 422)
                 if browser is None:
                     return api_error(f"DEX '{dex_name}' not available on disk", "FILE_UNAVAILABLE", 400)
                 disasm = browser.disassemble_method(cls_name, meth_name, method_idx=meth_idx)
@@ -165,7 +190,11 @@ def api_v1_sample_ai_analyze(sample_id: str, module: str):
             )
 
         else:  # pipeline_issue
-            stage_data = body.get("stage") if isinstance(body.get("stage"), dict) else {"name": str(body.get("stage") or "pipeline")}
+            stage_data = (
+                body.get("stage")
+                if isinstance(body.get("stage"), dict)
+                else {"name": str(body.get("stage") or "pipeline")}
+            )
             error_text = str(body.get("error_text") or "")
             doc = ctx.get_doctor_cached(check_devices=False)
             result = analyzer.analyze_pipeline_issue(stage_data, error_text=error_text, doctor=doc, lang=lang)

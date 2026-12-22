@@ -8,7 +8,7 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 
 from unpack.studio.routes import get_ctx
 from unpack.studio.schemas import parse_bool
-from unpack.studio.security import ALLOWED_UPLOAD_EXTS
+from unpack.studio.security import ALLOWED_UPLOAD_EXTS, is_safe_subpath
 
 bp = Blueprint("studio_system", __name__)
 
@@ -40,7 +40,8 @@ def api_v1_health():
 def api_v1_doctor():
     ctx = get_ctx()
     check_devices = parse_bool(request.args.get("check_devices"), default=True)
-    return jsonify(ctx.get_doctor_cached(check_devices=check_devices, force_refresh=check_devices))
+    force_refresh = parse_bool(request.args.get("refresh"), default=False)
+    return jsonify(ctx.get_doctor_cached(check_devices=check_devices, force_refresh=force_refresh))
 
 
 @bp.get("/api/v1/local-library")
@@ -55,7 +56,7 @@ def api_v1_local_library():
         except OSError:
             continue
         for child in children:
-            if child.name.startswith("."):
+            if child.name.startswith(".") or not is_safe_subpath(child, root):
                 continue
             if child.is_file() and child.suffix.lower() in ALLOWED_UPLOAD_EXTS:
                 sz = child.stat().st_size
@@ -71,7 +72,9 @@ def api_v1_local_library():
                     }
                 )
             elif child.is_dir():
-                dex_files = [p for p in child.glob("*.dex") if p.is_file()]
+                dex_files = [
+                    p for p in child.glob("*.dex") if p.is_file() and is_safe_subpath(p, child)
+                ]
                 if dex_files:
                     total_sz = sum(p.stat().st_size for p in dex_files)
                     items.append(

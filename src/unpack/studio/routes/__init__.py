@@ -8,6 +8,7 @@ from flask import current_app
 
 if TYPE_CHECKING:
     from flask import Flask
+
     from unpack.studio.context import StudioContext
 
 

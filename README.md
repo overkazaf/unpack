@@ -2,14 +2,14 @@
 
 # UNPACK
 
-**商业级 Android 脱壳、10 步 DEX 修复、静态/VMP 逆向分析、AI 研判与合规审计平台**
+**商业级 Android 脱壳、10 步 DEX 修复、静态/VMP/IOC 逆向分析、免 Key 离线/多模型 AI 研判与合规审计平台**
 <br>
-*End-to-End Android Unpacking · 10-Step DEX Repair · UNPACK Studio · 7-Provider AI · SQLite Workspaces · SARIF 2.1.0*
+*End-to-End Android Unpacking · 10-Step DEX Repair · UNPACK Studio · 8-Provider + Offline AI · SQLite Workspaces · SARIF 2.1.0*
 
-[![Stars](https://img.shields.io/github/stars/overkazaf/unpack?style=flat-square&color=22d3ee)](https://github.com/overkazaf/unpack)
-[![Packers](https://img.shields.io/badge/Packers_Supported-24-22d3ee?style=flat-square)](#24-家壳厂商识别)
-[![CLI Commands](https://img.shields.io/badge/CLI_Commands-18_%2B_ai_%2B_workspace-a78bfa?style=flat-square)](#cli-完整命令参考)
-[![Tests](https://img.shields.io/badge/Tests-487_Passing-34d399?style=flat-square)](#项目结构)
+[![Stars](https://img.shields.io/github/stars/overkazaf/unpack?style=flat-square&color=38bdf8)](https://github.com/overkazaf/unpack)
+[![Packers](https://img.shields.io/badge/Protectors_Supported-30_%2B_Frameworks-38bdf8?style=flat-square)](#30-家保护壳识别跨平台框架消歧--10-步-dex-修复)
+[![CLI Commands](https://img.shields.io/badge/CLI_Commands-20_%2B_ai_%2B_workspace-14b8a6?style=flat-square)](#cli-完整命令参考)
+[![Tests](https://img.shields.io/badge/Tests-600%2B_Passing-10b981?style=flat-square)](#项目结构)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#安装)
 [![License](https://img.shields.io/badge/License-MIT-fbbf24?style=flat-square)](#license)
 
@@ -27,29 +27,29 @@
 
 ## 核心价值：一站式解决 Android 脱壳与逆向工程痛点
 
-传统 Android 脱壳工具往往“各自为战、dump 完即丢、缺乏质量量化、无可视化与归档能力”。UNPACK 将 **壳识别 → 智能路由 → 三引擎脱壳 → 主动调用 → 10 步修复 → VMP/XRef/ELF 检视 → AI 研判 → SQLite 工作区 → 合规审计报告** 整合为一套商业级 CLI + Web 工作台：
+传统 Android 脱壳工具往往“各自为战、遇抹头或 Android 10–15 APEX 即失效、dump 完 jadx 崩溃、无可视化与归档能力”。UNPACK 将 **30 家壳与框架精准识别 → 反 Frida 感知智能路由 → 三引擎脱壳（含抹头 DEX 恢复） → 主动调用 → 10 步对抗级修复 → 全指令集反汇编/XRef/VMP/IOC/ELF 检视 → 免 Key 离线/多模型 AI 研判 → SQLite 工作区 → 合规审计报告** 整合为一套商业级 CLI + Web 工作台：
 
 | 痛点 | UNPACK 商业级解决方案 |
 |------|----------------------|
-| **工具碎片化** | **三引擎自动调度**（`core/dispatcher.py`）：根据壳特征与运行时 `/proc` 行为指纹自动在 Memory / Frida / eBPF 间路由，并支持失败自动降级。 |
-| **dump 完就丢，jadx 崩溃** | **10 步 DEX 修复流水线 + Diff 对比**（`repair/dex_repair.py`）：自动完成 CDEX 转换、头部修正、Section 越界清零、截断恢复、对齐、debug_info 清理、NOP 标注与 SHA-1/Adler32 重算。 |
-| **不知脱壳完整度** | **质量验证 + 多格式审计报告**（`core/reporting/`）：统计类/方法覆盖率与残留 NOP 方法，一键输出去重后的 **HTML5 / Markdown / JSON / SARIF 2.1.0** 审计报告。 |
-| **壳识别依赖人工经验** | **24 家壳厂商 × 6 维加权评分**（`core/scanner.py` + `signatures.py`）：无需真机即可识别 24 家国内外加固厂商、版本（如 360 v1–v4、乐固 v1–v3）及保护等级（DEX / 函数抽取 / VMP / DEX2C）。 |
-| **反检测各自硬编码** | **统一 7 项反检测绕过模块**：在 Frida `script.load()` 后、`device.resume()` 前同步生效，Frida 引擎与主动调用共用同一套实现，可通过 `--no-anti-detect` 一键开关。 |
-| **缺乏团队工作台与 AI 协同** | **UNPACK Studio（7 视图 Web 工作台）+ 内置 7 大模型 AI 引擎 + SQLite 持久化工作区**：支持三栏 DEX 反汇编、修复差异对比、6 阶段引导式流水线、样本快照自动重定位与双语（`zh`/`en`）界面。 |
+| **工具碎片化 & 强 RASP 自杀** | **反 Frida 感知三引擎调度**（`core/dispatcher.py`）：结合壳特征、`anti_frida_risk` 与运行时 `/proc` 行为指纹（`Seccomp` BPF、`TracerPid`、匿名 `RWX`、`memfd`），在 eBPF / Memory / Frida 间自动路由与失败降级。 |
+| **Android 10–15 与抹头 DEX 失效** | **APEX `libdexfile.so` + 抹头 DEX 结构化恢复**：覆盖 Android 8–15 `libdexfile.so` / `libart.so` 多态 `art::DexFile*` 虚表解引用与 `InMemoryDexClassLoader`，三引擎均支持头部清零（`0x70` + `0x12345678` + 6 段边界校验）内存 DEX 精准还原。 |
+| **dump 完就丢，jadx 崩溃** | **10 步对抗级 DEX 修复 + 4096 字节对齐重打包**（`repair/` + `repack/`）：支持 DEX `035`–`041` 与 `cdex001`/`cdex002`，防解析器炸弹（5 字节 LEB128 与 EOF 边界钳制），重打包原生 `.so` 自动满足 Android `zipalign -p 4`（4096B 页对齐）。 |
+| **跨平台与 SDK 误报严重** | **30 家保护壳 × 跨平台框架与 Native 混淆消歧**（`core/scanner.py`）：涵盖 Google Play Pairip、Promon SHIELD、DexGuard、Appdome 等 30 家国内外保护壳；自动区分 Flutter / Unity IL2CPP / React Native Hermes / Xamarin MAUI 薄桥接 DEX，识别 UPX / OLLVM / Hikari / JNI-VMP `RegisterNatives`。 |
+| **静态逆向与威胁情报割裂** | **全 256 指令集反汇编 + 高信噪比 IOC 提取**（`unpack disasm` / `unpack ioc`）：支持变长 switch/array 载荷的精准 `XrefBuilder`、无节表 ELF `PT_LOAD` 符号恢复、自动剔除 XML/W3C schema 噪音的密钥/弱加密/动态加载/C2 提取。 |
+| **AI 强依赖云端 Key & 缺乏工作台** | **UNPACK Studio（`⌘K` 精密工作台）+ 内置免 Key 离线专家 AI + 7 大云/本地模型**：开箱即用的离线确定性逆向专家引擎（`--provider offline`）与防提示词注入隔离（`<untrusted_telemetry_json>`），配合 SQLite 工作区与 GitHub Code Scanning **SARIF 2.1.0** / 离线高管级 HTML5 档案。 |
 
 ### 全链路数据驱动流水线
 
 ```text
-APK / DEX 输入
-  → scan / inspect（24 家壳识别 + Manifest / 签名 / 原生 ELF / DEX 静态检视）
-    → doctor / pipeline（实时环境预检 + 零设备离线或真机 6 阶段规划）
-      → dispatcher（按保护等级 + 运行时行为指纹自动路由：Memory > Frida > eBPF）
-        → engine dump（DEX / SO 提取，含多进程与 APEX 感知）
-          → --deep 主动调用（Frida ClassLinker Hook 或 免 Frida App Exerciser + CodeItem 合并）
-            → 10 步 DEX 修复 + 流式 SHA-256 去重 + 完整性校验
-              → VMP 标注 / XRef 索引 / APK 重打包 / DEX 重组 / FART 导出
-                → 内置 7 模型 AI 研判 + SQLite 工作区归档 + HTML5 / MD / JSON / SARIF 2.1.0 报告
+APK / DEX 输入（流式防 Zip-Bomb / Zip-Slip 安全预检）
+  → scan / inspect（30 家壳识别 + 框架/OLLVM/JNI-VMP 消歧 + Manifest / 签名 / 无节表 ELF / DEX 检视）
+    → doctor / pipeline（实时环境与隐匿 Frida 27042 端口预检 + 零设备离线或真机 6 阶段规划）
+      → dispatcher（按保护等级 + anti_frida_risk + /proc Seccomp/RWX 指纹自动路由：eBPF / Memory / Frida）
+        → engine dump（Android 10–15 libdexfile.so + 多进程扫描 + 抹头 DEX 恢复 + 2 MiB 分块流式回传）
+          → --deep 主动调用（Frida ClassLinker Hook 或 免 Frida App Exerciser + 字节码质量评分 CodeItem 回填）
+            → 10 步 DEX 修复 + FIPS 安全 BLAKE2b 去重 + 完整性与信息熵评估
+              → disasm / ioc / vmp / xref / 4096B 页对齐 APK 重打包 / multi-DEX 重组 / FART 导出
+                → 免 Key 离线或 7 模型 AI 研判 + SQLite 0600 工作区归档 + 高管级 HTML5 / MD / JSON / SARIF 2.1.0
 ```
 
 ---
@@ -60,54 +60,62 @@ APK / DEX 输入
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 基础核心（CLI + Scanner + 10 步修复 + 报告 + SQLite 工作区 + 内置 AI 客户端）
+# 基础核心（CLI + 30 壳识别 + 10 步修复 + 反汇编/IOC/VMP/XRef + 报告 + SQLite 工作区 + 免 Key 离线/多模型 AI）
 pip install -e .
 
 # 按需安装扩展能力
-pip install -e ".[web]"        # UNPACK Studio (Flask Web 工作台)
-pip install -e ".[frida]"      # Frida 脱壳引擎与主动调用
+pip install -e ".[web]"        # UNPACK Studio (Flask 精密 Web 逆向工作台)
+pip install -e ".[frida]"      # Frida 脱壳引擎、Seccomp 守护与主动调用
 pip install -e ".[analysis]"   # androguard + lief + cryptography（深度 APK/ELF/证书检视）
 pip install -e ".[all]"        # 全部功能（推荐）
 ```
 
-> 首次使用建议运行 `unpack doctor` 检查环境依赖、ADB 设备与引擎就绪度，或运行 `unpack guide`（别名 `unpack wizard`）进入交互式向导。
+> 首次使用建议运行 `unpack doctor` 检查环境依赖、ADB 设备、内核版本、SELinux 与引擎就绪度，或运行 `unpack guide`（别名 `unpack wizard`）进入交互式向导。
 
 ---
 
 ## 快速开始
 
-### 1. 环境体检、静态识别与深度检视（无需真机）
+### 1. 环境体检、静态识别、反汇编与 IOC 狩猎（无需真机）
 
 ![scan](docs/screenshots/scan-detect.svg)
 
 ```bash
-# 环境与引擎体检
+# 环境与引擎体检（支持 --strict CI 门禁模式）
 unpack doctor
 
-# 识别壳厂商、版本与保护等级（支持中英文切换 --lang zh|en）
+# 识别 30 家壳厂商、版本、跨平台框架与 Native OLLVM/JNI-VMP（支持目录扫描与 --batch --summary）
 unpack scan app.apk -v
-unpack scan ./apks/ --batch --json batch_scan.json
+unpack scan ./apks/ --batch --summary -o batch_scan.jsonl
 
-# 深度静态检视 APK（Manifest、签名、权限、原生 ELF）或 DEX（类、方法、Dalvik 反汇编）
+# 深度静态检视 APK（Manifest、v1/v2/v3 签名、权限、原生 ELF 信息熵）或 DEX（包树、类、健康度）
 unpack inspect app.apk --permissions
-unpack inspect classes.dex --classes --disasm MainActivity.onCreate
+unpack inspect classes.dex --packages --health
 
-# 零设备离线全链路分析（scan → inspect → vmp → xref → report）
+# 全 256 指令集 Dalvik 反汇编（支持 Java Class::method 或 Smali 描述符，支持 -F table|json|smali）
+unpack disasm app.apk "com.example.MainActivity::onCreate"
+unpack disasm classes.dex "Lcom/example/Vault;->decrypt([B)[B" -F smali
+
+# 高信噪比威胁情报与硬编码密钥/弱加密/动态加载/反分析 IOC 扫描（支持 table|json|sarif|markdown）
+unpack ioc app.apk --severity high
+unpack ioc ./unpacked/ -F sarif -o iocs.sarif
+
+# 零设备离线全链路分析（scan → inspect → extract → repair → verify → vmp → HTML5 报告）
 unpack pipeline app.apk --mode offline --execute
 ```
 
 ### 2. 真机自动脱壳、10 步修复与验证
 
 ```bash
-# 自动调度最优引擎完成 scan → dump → repair → verify
+# 自动调度最优引擎完成 scan → dump → dedup → repair → verify
 unpack dump app.apk
-unpack dump app.apk -o ./output -e memory
-unpack dump app.apk -e frida --deep --report-html report.html   # 主动调用对抗函数抽取壳 + HTML 报告
-unpack dump app.apk -e ebpf -d DEVICE_SERIAL
+unpack dump app.apk -o ./output -e memory                        # 零注入 /proc/pid/mem 扫描（含抹头 DEX 恢复）
+unpack dump app.apk -e frida --deep --report-html report.html    # 主动调用对抗函数抽取壳 + 高管级 HTML5 档案
+unpack dump app.apk -e ebpf -d DEVICE_SERIAL                     # 内核态 APEX libdexfile.so / libart.so 探针
 
 # 独立修复与质量验证
 unpack repair ./unpacked/ --in-place
-unpack verify ./unpacked/ --json verify.json
+unpack verify ./unpacked/ --strict --json verify.json
 ```
 
 ### 3. 脱壳后分析与重构
@@ -119,31 +127,29 @@ unpack verify ./unpacked/ --json verify.json
 ![export](docs/screenshots/export-fart.svg)
 
 ```bash
-# APK 重打包（原始资源 + 修复后 DEX → 直接拖入 jadx / JEB）
+# APK 重打包（4096B 页对齐 .so + 4B 对齐 resources.arsc → 直接安装或拖入 jadx / JEB）
 unpack repack app.apk ./unpacked/ -o ./repacked
 
-# 交叉引用索引（字符串、方法调用、反射、字段）
-unpack xref ./unpacked/ --search "decrypt" -j xref.json
+# 交叉引用索引（直接支持 .apk 或 DEX 目录：字符串、方法调用、反射汇点、敏感 API）
+unpack xref ./unpacked/ --sensitive --search "Cipher" -j xref.json
 
-# VMP 方法级分类（normal / NOP / VMP-stub）
+# VMP 方法级分类与 JNI RegisterNatives 桥接定位（normal / NOP / VMP-stub / CFF 疑似）
 unpack vmp ./unpacked/ -j vmp.json
 
-# DEX 重组（还原原始 multi-DEX 编号分布）
+# DEX 重组（还原原始 multi-DEX 编号分布）与 FART 格式导出（fart.bin + fart.txt）
 unpack reassemble app.apk ./unpacked/
-
-# FART 格式导出（fart.bin + fart.txt）
 unpack export ./unpacked/ -f fart
 
-# 免 Frida 增量重扫（触发组件唤醒更多按需解密方法）
+# 免 Frida 增量重扫（多 PID 追踪 + 组件唤醒按需解密方法）
 unpack rescan app.apk ./unpacked/ -r 5
 
-# 生成商业级审计报告（HTML5 / Markdown / JSON / SARIF 2.1.0）
+# 生成商业级审计报告（离线高管级 HTML5 / Markdown / JSON / GitHub Code Scanning SARIF 2.1.0）
 unpack report ./unpacked/ --apk app.apk --format sarif --vmp --xref --out audit.sarif
 ```
 
 ---
 
-## UNPACK Studio（商业级 7 视图 Web 工作台）
+## UNPACK Studio（商业级 7 视图精密逆向工作台）
 
 > 完整介绍见 [docs/studio.html](docs/studio.html)
 
@@ -153,54 +159,52 @@ unpack web                    # 默认启动 http://127.0.0.1:8080
 unpack web --port 3000        # 自定义端口（亦可使用独立入口 unpack-web）
 ```
 
-UNPACK Studio 采用零外部 CDN 依赖前端与模块化 Flask Blueprint 后端（`src/unpack/studio/`），提供完整的交互式逆向体验：
+UNPACK Studio 采用零外部 CDN 依赖的高对比度精密仪器设计系统与模块化 Flask Blueprint 后端（`src/unpack/studio/`）：
 
 - **7 大核心视图**：
-  1. **Samples & Intake**：拖拽上传 APK/DEX、本地样本库导入、SHA-256 去重缓存、**目录迁移后 SHA-256 自动重定位**、源文件离线时的**快照只读模式（Snapshot-Only）**显式提示。
-  2. **Scan & Intelligence**：24 家壳识别 6 维证据面板、置信度条、保护等级徽章与一键 AI 策略简报。
-  3. **APK & DEX Inspector**：Manifest / 签名证书 / 权限风险 + **三栏式 DEX 浏览器（类树 · 方法表 · Dalvik 反汇编 · 字符串/IOC 检索）**。
-  4. **VMP & Native Studio**：方法级 VMP/NOP 分类筛选 + 原生 ELF `.so` 反调试/VMP/DEX2C/加密指标检视。
-  5. **Repair & Verify Lab**：10 步 DEX 修复前后 **Header/指标 Diff 对比**、覆盖率评估、FART 导出与 APK 重打包。
-  6. **Pipeline Studio**：**6 阶段引导式流水线规划器**，联动 Environment Doctor 预检，支持零设备离线执行或真机三引擎 SSE 实时日志流。
-  7. **Reports & Export**：无脚本安全沙箱（`sandbox=""`）内即时预览 HTML5 报告，一键导出 Markdown / JSON / SARIF 2.1.0。
-- **商业级 UX 与安全基线**：
-  - 100% EN/ZH 双语切换、Dark/Light 主题、键盘优先 `⌘K` 命令面板（支持方向键导航）、内建确认弹窗（零原生 `window.prompt()`）、`:focus-visible` 与 `prefers-reduced-motion` 无障碍支持。
-  - 全站安全响应头（`CSP`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy`、`Permissions-Policy`）、统一 `api_error()` 错误信封、有界 LRU 缓存驱逐、`ThreadPoolExecutor` 限流任务池与增强型 `/api/v1/health` 遥测。
+  1. **Samples & Intake**：拖拽上传 APK/DEX（严格魔数与最小头部校验）、本地样本库安全导入、SHA-256 去重与自动重定位、离线**快照只读模式（Snapshot-Only）**。
+  2. **Scan & Intelligence**：30 家壳识别 6 维证据链、跨平台框架徽章、Native OLLVM/JNI-VMP 标签、反 Frida 风险等级、一键复制等效 CLI 命令与 AI 策略简报。
+  3. **APK & DEX Inspector**：Manifest / 签名证书 / 权限风险 + **交互式三栏 DEX 浏览器（原地实时过滤类树 · 方法表 · Dalvik 反汇编 · 分类字符串与高信噪比 IOC 面板）**。
+  4. **VMP & Native Studio**：VMP/NOP 桩筛选（支持 **一键跳转目标方法反汇编**）+ 原生 ELF `.so` 节区信息熵、无节表恢复、OLLVM 与 `RegisterNatives` 指标检视。
+  5. **Repair & Verify Lab**：10 步 DEX 修复前后 **Header/指标 Diff 对比**、覆盖率评估、FART 导出与 4096B 页对齐 APK 重打包。
+  6. **Pipeline Studio**：**6 阶段引导式流水线规划器**，联动 Environment Doctor TTL 缓存预检，支持任务取消传播、自动过期清理与三引擎 SSE 实时日志流。
+  7. **Reports & Export**：无脚本安全沙箱（`sandbox=""`）内即时预览高管级 HTML5 安全档案，一键导出 Markdown / JSON / SARIF 2.1.0。
+- **效率快捷键与纵深安全基线**：
+  - **全键盘流**：多词元 `⌘K / Ctrl+K` 命令面板、`/` 快速聚焦当前筛选框、`?` 快捷键速查弹窗、`1`–`7` 视图直达、`D` 环境体检、`W` 工作区、`T` 任务抽屉、`Esc` 分层关闭；100% EN/ZH 双语对齐与 Dark/Light 主题切换。
+  - **纵深防御**：同源跨站请求保护（`Sec-Fetch-Site` / `Origin` CSRF 拦截）、`CSP` / `COOP` / `CORP` / `X-Frame-Options: SAMEORIGIN` / `Cache-Control: no-store`、符号链接逃逸与工作区导入路径沙箱、流式防伪造头 Zip-Bomb 截断、加密/损坏 DEX 优雅 `422 INVALID_DEX` 诊断与全量 DOM XSS URL/HTML 转义防线。
 
 ---
 
-## 内置多模型 AI 逆向引擎 & Claude/Codex 集成
+## 内置免 Key 离线专家 AI + 7 大模型逆向引擎 & Claude/Codex 集成
 
-UNPACK 同时支持 **内置 7 大模型直连引擎（`unpack ai`）** 与 **Unix 管道对接 `claude -p` / Codex**：
+### 内置 AI 引擎（8 大 Provider 预设：含免 Key 离线引擎）
 
-### 内置 AI 引擎（7 大 Provider）
-
-支持 **OpenAI**、**Anthropic Claude**、**Google Gemini**、**DeepSeek**、**Qwen / DashScope**、**本地 Ollama**、**自定义 OpenAI 兼容端点**。所有输出自动脱敏 API Key，Endpoint 强制执行 `http://` / `https://` SSRF 校验，自动聚合壳识别、Manifest、签名、原生 ELF、VMP 与 XRef 上下文。
+支持 **内置离线确定性逆向专家引擎（`offline`，零 API Key / 纯离线可用）**、**OpenAI**、**Anthropic Claude**、**Google Gemini**、**DeepSeek**、**Qwen / DashScope**、**本地 Ollama**、**自定义 OpenAI 兼容端点**。
+- **防提示词注入与密钥安全**：所有来自不可信 APK/DEX 的类名、Manifest 与字符串常量均经过控制字符/双向 Trojan-Source Unicode/分隔符清洗并封装于 `<untrusted_telemetry_json>` 数据隔离边界内；API Key 以 `0600` 权限存储且全链路掩码输出，Base URL 强制执行 `http://` / `https://` SSRF 校验。
 
 ```bash
-# 查看当前配置与 7 家预设
+# 查看当前配置与 8 大预设（含 offline 免 Key 引擎）
 unpack ai show
 
-# 配置模型（例：DeepSeek 或本地 Ollama）
+# 免 API Key 离线确定性专家模式（支持 scan / security / vmp / method 伪代码还原 / pipeline_issue）
+unpack ai config --provider offline
+unpack ai analyze app.apk --module scan --lang zh
+unpack ai analyze classes.dex --module method --method "com.example.Loader::attachBaseContext"
+
+# 配置云端或本地大模型（例：DeepSeek 或本地 Ollama）
 unpack ai config --provider deepseek --model deepseek-chat --api-key sk-...
 unpack ai config --provider ollama --model qwen2.5-coder:14b --base-url http://127.0.0.1:11434/v1
-
-# 连通性测试
 unpack ai test
 
-# 执行领域专家级 AI 逆向研判，并自动归档至指定 SQLite 工作区
-unpack ai analyze app.apk --save-workspace default
-unpack ai analyze classes.dex --module vmp
+# 执行 AI 逆向研判并归档至 SQLite 工作区（支持 -F markdown -o 导出）
+unpack ai analyze app.apk --save-workspace default -F markdown -o ai_report.md
 ```
 
 ### Claude / Codex 管道集成
 
 ```bash
-# 生成含分析提示词的扫描档案直接管道给 Claude
 unpack analyze app.apk | claude -p
-unpack analyze app.apk --prompt "分析这个壳的反调试机制，给出脱壳顺序与绕过建议" | claude -p
-
-# 纯文本扫描报告管道
+unpack analyze app.apk --prompt "分析这个壳的反调试与 Seccomp 机制，给出脱壳顺序建议" | claude -p
 unpack scan app.apk --report | claude -p "基于扫描报告分析加壳厂商技术特征与关键 SO"
 ```
 
@@ -208,14 +212,14 @@ unpack scan app.apk --report | claude -p "基于扫描报告分析加壳厂商�
 
 ## 持久化 SQLite 工作区（`unpack workspace`）
 
-所有样本元数据、扫描结论、流水线运行历史与 AI 分析报告均可沉淀至 `~/.unpack/` 下的 SQLite 工作区（CLI 与 UNPACK Studio 实时共享）：
+所有样本元数据、扫描结论、流水线运行历史、分析师笔记/书签与 AI 分析报告均沉淀至 `~/.unpack/studio/` 下的 `0600` 权限 SQLite WAL 数据库（具备启动 `PRAGMA quick_check` 损坏隔离与索引自愈能力，CLI 与 Studio 实时共享）：
 
 ```bash
-unpack workspace create "Q4-Finance-Audit" --desc "金融类加固样本分析" --tags bank,v2
-unpack workspace list
+unpack workspace create "Q4-Finance-Audit" --desc "金融类加固样本分析" --tags bank,vmp
+unpack workspace list --tag vmp
 unpack workspace show <WORKSPACE_ID>
 unpack workspace export <WORKSPACE_ID> --out audit-bundle.json   # 导出可迁移 JSON 快照包
-unpack workspace import audit-bundle.json --name "Restored"      # 原子事务导入并自动重定位本地 APK
+unpack workspace import audit-bundle.json --name "Restored"      # 原子事务导入与沙箱内样本校验
 unpack workspace delete <WORKSPACE_ID>
 ```
 
@@ -223,20 +227,21 @@ unpack workspace delete <WORKSPACE_ID>
 
 ## CLI 完整命令参考
 
-> 可检索的交互式完整手册与参数详情见 [docs/cli.html](docs/cli.html)。共 **18 个顶级命令 + `ai`（4）+ `workspace`（6）**。
+> 可检索的交互式完整手册见 [docs/cli.html](docs/cli.html)。共 **20 个顶级命令 + `ai`（4）+ `workspace`（6）**。全面支持 `NO_COLOR=1` 与 `TERM=dumb` 纯 7-bit ASCII 管道退化，以及 `--json -` / `-F sarif` 标准输出零日志污染契约。
 
-**全局参数**：`--lang zh|en`（或 `UNPACK_LANG`）· `--log-level DEBUG|INFO|WARNING|ERROR` · `--no-color` · `--quiet` · `--version`
+**全局参数**：`--lang zh|en|auto`（或 `UNPACK_LANG`）· `--log-level DEBUG|INFO|WARNING|ERROR` · `--no-color` · `--quiet` · `--version`
 
 | 分类 | 命令 | 核心用途 |
 |------|------|----------|
-| **预检与向导** | `doctor` · `guide` · `wizard` · `pipeline` | 环境与引擎体检、交互式新手向导、6 阶段引导式流水线规划与执行 |
-| **识别与检视** | `scan` · `inspect` | 24 家壳识别（单包/批量）、APK/DEX/ELF 深度静态检视与反汇编 |
-| **提取与重扫** | `dump` · `rescan` | 三引擎自动脱壳（含 `--deep` 主动调用）、免 Frida 增量组件触发重扫 |
-| **修复与验证** | `repair` · `verify` | 10 步 DEX 修复流水线、完整性/覆盖率/NOP 质量校验 |
-| **逆向与重构** | `vmp` · `xref` · `repack` · `reassemble` · `export` | VMP 方法分类、交叉引用索引、APK 重打包、multi-DEX 重组、FART 导出 |
-| **报告与工作台** | `report` · `analyze` · `web` | HTML5/MD/JSON/SARIF 2.1.0 审计报告、Claude 管道报告、UNPACK Studio |
-| **内置 AI** | `ai show` · `ai config` · `ai test` · `ai analyze` | 7 大模型配置管理、连通性测试与领域专家级 AI 逆向分析 |
-| **工作区** | `workspace list` · `show` · `create` · `delete` · `export` · `import` | SQLite 持久化工程管理与原子事务 JSON 快照包导入导出 |
+| **预检与向导** | `doctor` · `guide` · `wizard` · `pipeline` | 环境/设备/隐匿 Frida 体检、交互式向导、6 阶段引导式流水线规划与离线执行 |
+| **识别与检视** | `scan` · `inspect` | 30 家壳与跨平台框架/OLLVM 识别（单包/目录/批量汇总）、APK/DEX/ELF 深度检视 |
+| **字节码与情报** | `disasm` · `ioc` | 全 256 指令集 Dalvik 反汇编（Table/JSON/Smali）、高信噪比密钥/C2/弱加密 IOC 扫描 |
+| **提取与重扫** | `dump` · `rescan` | 三引擎自动脱壳（含抹头恢复与 `--deep` 主动调用）、多 PID 增量组件触发重扫 |
+| **修复与验证** | `repair` · `verify` | 10 步对抗级 DEX 修复流水线、完整性/覆盖率/NOP/信息熵质量门禁校验 |
+| **逆向与重构** | `vmp` · `xref` · `repack` · `reassemble` · `export` | VMP 与 JNI 桥接分类、交叉引用索引、4096B 对齐重打包、multi-DEX 重组、FART 导出 |
+| **报告与工作台** | `report` · `analyze` · `web` | 高管级 HTML5/MD/JSON/SARIF 2.1.0 审计档案、Claude 管道档案、UNPACK Studio |
+| **内置 AI** | `ai show` · `ai config` · `ai test` · `ai analyze` | 免 Key 离线引擎与 7 大模型配置、连通性测试及领域专家级 AI 逆向分析 |
+| **工作区** | `workspace list` · `show` · `create` · `delete` · `export` · `import` | SQLite 持久化工程管理、标签检索与原子事务 JSON 快照包导入导出 |
 
 **标准退出码**：`0` (`EXIT_OK`) · `1` (`EXIT_ERROR`) · `2` (`EXIT_NO_DEVICE`) · `3` (`EXIT_NO_PACKER`) · `4` (`EXIT_DUMP_FAILED`) · `5` (`EXIT_NOT_FOUND`)
 
@@ -254,94 +259,57 @@ unpack workspace delete <WORKSPACE_ID>
 
 > 各引擎交互式流程图：[Memory](docs/engine-memory.html) · [Frida](docs/engine-frida.html) · [eBPF](docs/engine-ebpf.html)
 
-### 1. Memory 引擎（推荐，已验证）
+### 1. Memory 引擎（零注入主力，支持抹头 DEX 与 CDEX）
 
-**原理**：不注入目标进程，由 host 侧 Python 解析 `/proc/pid/maps` 并通过 root 读取 `/proc/pid/mem`，对 anti-Frida / anti-debug 完全免疫。
+**原理**：不注入目标进程，由 host 侧 Python 解析 `/proc/pid/maps` 并通过 root 读取 `/proc/pid/mem`，对用户态 anti-Frida / seccomp / ptrace 自杀检测天然免疫。
 
-- **多进程壳对抗**：通过 `pgrep -P` 枚举全部子进程并跨 PID 扫描与去重。
-- **多容器感知**：自动提取 VDEX（Android 8+）、OAT ELF（Android 5–7）与 CDEX 容器内的连续 DEX。
-- **DEX-in-DEX 滑动扫描**：对匿名 `rw-p` 区域前 64KB 执行滑动窗口扫描，捕获藏在非零偏移处的解密 DEX。
-- **智能等待**：线程稳定化 + logcat 关键词检测替代固定 sleep；块对齐 `dd bs=4096` 读取并在 host 侧精确截断。
+- **多进程与 Zygote 同源发现**：自动追踪主进程、`fork()` 子进程及同包名多进程组件并执行流式 SHA-256 去重。
+- **抹头（Erased-Magic）与多容器雕刻**：同时支持标准 `dex\n`、`cdex`、VDEX、OAT ELF 以及**头部 8 字节被清零的抹头内存 DEX**（通过 `+0x24 == 0x70`、`+0x28 == 0x12345678` 与 6 段结构边界严格校验自动还原 `dex\n035\0`）。
+- **匿名内存滑动扫描与自适应收敛等待**：扫描匿名 `rw-p`/`r--p` 映射区，配合 `SmartWaiter`（支持 Android 10–15 `hidepid=2` 线程数回退与平台期抖动容忍）。
 - **实测数据**：网易云音乐（网易易盾 v2）18 DEX / 150MB / 19.6s / 96.2% 覆盖率；酷狗音乐（164MB）31 DEX / 33.7s / **31/31 PASS**。
 
-### 2. Frida 引擎（5 策略 + 7 项统一反检测）
+### 2. Frida 引擎（Android 10–15 双模块覆盖 + Seccomp/反检测纵深防御）
 
-**原理**：通过 Frida DBI 在进程挂起态同步注入统一反检测模块后唤醒执行，以 **5 种策略** 协同捕获 DEX 与解密 SO：
+**原理**：在进程 `spawn` 挂起态同步注入 Stage-1 Seccomp 守护（`arm64`/`arm`/`x64`/`ia32`）与统一反检测模块后唤醒执行，以 **5 种策略 + 2 MiB 分块流式 RPC** 捕获 DEX 与解密 SO（避免大包单次 RPC OOM）：
 
-1. **S1 内存扫描**：轮询可读内存区，匹配 DEX magic 并严格校验 `file_size`、`header_size == 0x70`、`endian_tag`、`string_ids_off`。
-2. **S2 ART 函数 Hook**：挂钩 `DexFile::OpenCommon` / `DexFile::OpenMemory` 实时捕获加载中的 DEX。
-3. **S3 ClassLoader 遍历**：遍历 `DexPathList → dexElements → DexFile → mCookie` 提取 native 指针。
-4. **S4 SO Dump**：挂钩 `dlopen` / `android_dlopen_ext` 将解密后的原生 `.so` 清洗路径后输出至 `output_dir/so/`。
-5. **S5 `ClassLinker::DefineClass`（FART 风格）**：在 ART 注册类的精确时机解引用 `DexFile::begin_` 捕获解密完成后的 DEX。
+1. **S1 内存扫描（含抹头恢复）**：扫描可读内存区，匹配标准 DEX 与抹头 DEX 签名并执行 6 段结构合法性校验，在导出副本中无损恢复 magic（不篡改目标进程内存）。
+2. **S2 Android 8–15 双模块 ART Hook**：同时枚举 APEX `libdexfile.so` 与 `libart.so` 中的 `ArtDexFileLoader::OpenCommon` / `DexFileLoader::OpenCommon` / `OpenMemory` 及 Java `InMemoryDexClassLoader.<init>`。
+3. **S3 64 位安全 ClassLoader 遍历**：遍历 `DexPathList → mCookie`（避免 JS 64 位指针精度丢失）并兼容 Android 10–15 多态 `art::DexFile*` 虚表偏移解析 `begin_`。
+4. **S4 SO Dump**：挂钩 `dlopen` / `android_dlopen_ext` 分块导出动态解密的原生 `.so` 至 `output_dir/so/`。
+5. **S5 `ClassLinker::DefineClass` & `LoadMethod`**：在类注册与方法加载热路径通过 O(1) 指针缓存捕获懒加载 DEX。
 
-**统一反检测模块（7 项，默认开启，`--no-anti-detect` 可关闭，Frida 引擎与主动调用共享）**：
+**纵深反检测绕过体系（默认开启，`--no-anti-detect` 可关闭）**：
+- **无溢出字节精确 `/proc` 隐身**：`open*`/`read`/`close` FD 生命周期追踪，无越界 `\0` 过滤 `/proc/self/maps`、`/proc/self/task/<tid>/status`（`Name:` + `TracerPid: 0`）、`/proc/self/task/<tid>/comm`（隐藏 `gmain`/`gdbus`/`gum-js-loop`/`pool-frida`/`linjector`）及 `readlink*` FD 路径。
+- **反自杀与指令陷阱跳过**：拦截非系统库 `seccomp`/`prctl(PR_SET_SECCOMP)`、伪造 `ptrace(PTRACE_TRACEME)`、保持 `PR_SET_DUMPABLE(1)`、将看门狗线程 `_exit` 降级为单线程 `pthread_exit(0)`、拦截 `127.0.0.1:27042` 扫描与 `strstr` 特征匹配，并自动跳过 ARM64 `BRK` / ARM `BKPT` / x86 `INT3`/`UD2` 反调试自陷指令。
 
-| # | 绕过项 | 技术手段 |
-|---|--------|----------|
-| 1 | `/proc/self/maps` 隐藏 | hook `open` + `read`，过滤 `frida` / `gadget` / `linjector` 行 |
-| 2 | 看门狗信号拦截 | hook `sigaction`，阻断 `SIGTERM` / `SIGABRT` / `SIGTRAP` |
-| 3 | 线程名伪装 | hook `prctl(PR_SET_NAME)`，重命名 Frida 相关线程 |
-| 4 | 端口 27042 隐藏 | hook `connect()`，拦截对 `127.0.0.1:27042` 的本地扫描 |
-| 5 | `TracerPid` 绕过 | hook `/proc/self/status` 读取，将 `TracerPid` 替换为 `0` |
-| 6 | Frida 类名隐藏 | 拦截 `ClassLoader.loadClass` 对 Frida 特征类的查找 |
-| 7 | 时间检测缓解 | hook `gettimeofday`，缓解时间差反调试检测 |
+### 3. eBPF 引擎（Android 10–15 APEX 感知内核探针）
 
-> `is_available()` 预检通过 `query_system_parameters()` 自动排除仅支持 Gadget 的非越狱 USB 设备，并给出清晰的 `frida-server` 启动指引。
-
-### 3. eBPF 引擎（APEX 感知内核探针）
-
-**原理**：通过内核态 `bpftrace` uprobe 挂钩 ART DEX 加载路径并由 `/proc/pid/mem` 读出 DEX，零应用层注入。
-
-- **Android 10+ APEX 感知**：自动发现 `/apex/com.android.art/lib64/libdexfile.so`（承载 `DexFile` / `DexFileLoader`）与 `libart.so`（承载 `ClassLinker`）。
-- **符号清洗与逐项验证**：`readelf -sW` 自动过滤 `UND` / 非 `FUNC` / `0x0` 符号并剥离 `@@VERSION` 后缀；逐符号执行 `bpftrace -l` 验证可探测性，仅在验证通过时启用偏移量回退，安全剔除不可探测钩子。
-- **自动降级**：当目标设备内核不支持用户态 uprobe 时，Dispatcher 自动平稳回退至 Memory / Frida 引擎。
+**原理**：通过内核态 `bpftrace` uprobe 挂钩 `libdexfile.so` / `libart.so`（含 `ArtDexFileLoader::OpenCommon`、`StandardDexFile`、`CompactDexFile`、`ClassLinker::LoadMethod`），结合 4 KiB 块对齐 `dd`/`od` 回退读取标准 DEX、CDEX 与抹头 DEX，零用户态注入痕迹。
 
 ---
 
-## 24 家壳厂商识别 & 10 步 DEX 修复
+## 30 家保护壳识别、跨平台框架消歧 & 10 步 DEX 修复
 
-### 支持的壳厂商（24 家）
+### 支持的保护壳与加固厂商（30 家）
 
-- **国内厂商（20 家）**：360加固保（v1–v4）、腾讯乐固（v1–v3）、腾讯御安全、梆梆安全、爱加密（v1–v3）、网易易盾（v1–v2）、百度加固、阿里聚安全、娜迦加固、通付盾、几维安全、海云安、中国移动加固、珊瑚灵御、瑞星、顶象、盛大加固、网秦、UU安全、apktoolplus
-- **国际厂商（4 家）**：DexProtector、APKProtect、LIAPP、AppSealing
+- **国内厂商（21 家）**：360加固保（v1–v5 / VMP / DEX2C）、腾讯乐固（v1–v4 企业版 / `libshella-*`）、腾讯御安全、梆梆安全（免费版 / 企业版 / SecNeo / VMP）、爱加密（v1–v5 / VMP / DEX2C）、网易易盾（v1–v4 / VMP / DEX2C）、百度加固、阿里聚安全（Mobisec / Zuma / Demolish）、娜迦加固、通付盾、几维安全（VMP / DEX2C / Linker）、海云安、中国移动加固、珊瑚灵御、瑞星、顶象（x3g VMP）、盛大加固、网秦、UU安全、apktoolplus、深思数盾（Virbox Protector）
+- **国际与平台级保护（9 家）**：Google Play Pairip（`libpairipcore.so` / `VMRunner` VMP）、Promon SHIELD、Guardsquare DexGuard、DexProtector（v1–v9+）、Appdome（ONESHIELD）、Digital.ai Arxan（GuardIT）、LIAPP、AppSealing（CoVault）、APKProtect
+- **跨平台框架与 Native 混淆消歧**：自动识别 **Flutter**、**Unity (IL2CPP / Mono)**、**React Native (Hermes)**、**Xamarin / .NET MAUI**、**Kotlin / Jetpack Compose**、**Cordova / Capacitor**、**Unreal Engine**、**Cocos2d**（消除 Unity `libmain.so`、Bugly `libBugly.so`、SecurityGuard SDK 与跨平台薄桥接 DEX 误报），并独立指纹识别原生 ELF 的 **UPX**、**OLLVM / Hikari / Armariris / Pluto** 控制流平坦化及 **JNI-VMP / `RegisterNatives`** 动态注册桥。
 
-### 10 步 DEX 修复流水线
+### 10 步对抗级 DEX 修复流水线
 
 | 步骤 | 操作 | 说明 |
 |------|------|------|
-| 1 | CDEX 转换 | 检测 CompactDex (`cdex`) 并转换为标准 DEX |
-| 2 | Magic 修复 | 修正损坏的 magic bytes 为 `dex\n035\0` |
-| 3 | `file_size` 修正 | 按实际文件大小修正 `file_size` / `data_size` / `data_off` |
-| 4 | Section 边界校验 | 检查 string/type/proto/field/method/class 越界指针并清零 |
+| 1 | CDEX 转换 | 检测 CompactDex (`cdex001`/`cdex002`) 并转换为标准 DEX |
+| 2 | 安全 Magic 恢复 | 仅在 `header_size` (`0x70`/`0x78`) 与 `endian_tag` 合法时恢复被抹零的 `dex\n035\0`，拒绝覆写非 DEX 文件 |
+| 3 | `file_size` 修正 | 按实际文件大小修正 `file_size` / `data_size` / `data_off` 与头部重叠校验 |
+| 4 | Section 边界前置净化 | 在解析 `CodeItem` 前校验并清零越界 string/type/proto/field/method/class/link 段指针 |
 | 5 | 截断恢复 | 清零指向 EOF 之外的 `class_data_off` / `annotations_off` / `static_values_off` |
-| 6 | `map_list` 验证 | 校验 `map_off` 指向的 map_list，损坏则置零 |
-| 7 | CodeItem 对齐 | 校验 CodeItem 4 字节对齐 |
-| 8 | `debug_info` 校验 | 清零越界 `debug_info_off`，防止 baksmali / jadx 崩溃 |
-| 9 | NOP 方法检测 | 扫描并标记指令全为 `0x0000` 的残留函数抽取方法 |
+| 6 | `map_list` 同步校验 | 校验 `map_off` 指向的 `map_list` 并与 Header 保持一致，损坏则安全置零 |
+| 7 | CodeItem 对齐 | 校验并修正 `CodeItem` 4 字节对齐与指令区边界 |
+| 8 | `debug_info` 校验 | 清零越界或畸形 `debug_info_off`，防止 baksmali / jadx 反编译崩溃 |
+| 9 | NOP 方法检测 | 精确区分截断空体与全 `0x0000` 填充的残留函数抽取方法 |
 | 10 | 签名重算 | 重新计算 SHA-1 signature 与 Adler32 checksum |
-
----
-
-## 真机实测与功能对比
-
-### Benchmark（Pixel 7 Pro · Android 13 · Kernel 5.10）
-
-- **静态扫描性能**：14 款真实商业 App（含 150–230MB 大包）平均扫描耗时 **< 1s**（优化前 8–15s，提速 **4–18x**）。
-- **端到端脱壳**：酷狗音乐（164MB）Memory 引擎 **31 DEX / 33.7s / 31/31 PASS**；网易云音乐（网易易盾 v2）**18 DEX / 150MB / 19.6s / 96.2% 覆盖率**。
-
-### 与主流开源脱壳工具对比
-
-| 能力 | UNPACK | frida-dexdump | BlackDex | r0dump | clsdumper | BPFDex |
-|------|--------|---------------|----------|--------|-----------|--------|
-| 壳识别 | **24 厂商 + 版本** | - | - | - | - | 行为模式 |
-| 脱壳引擎 | **3 引擎自动调度** | 1 (Frida) | 1 (cookie) | 1 (ART 修改) | 1 (Frida 9) | 1 (eBPF) |
-| 函数抽取壳 | **Frida + 免 Frida 主动调用 + CodeItem 合并** | - | 深度模式 | 主动调用 | 部分 | - |
-| DEX 修复 | **10 步流水线 + Diff** | - | 部分 | DEX 重建 | - | - |
-| 反检测绕过 | **7 项统一绕过** | - | N/A | N/A (ROM) | 3 项 | N/A |
-| 零注入 / 免刷机 | **✓ (Memory/eBPF) / ✓** | ✗ / ✓ | ✓ / ✓ | ✓ / 需刷 ROM | ✗ / ✓ | ✓ / ✓ |
-| 脱壳后分析 | **反汇编 + XRef + VMP + ELF + 重打包 + FART** | - | - | - | - | - |
-| Web 工作台与工作区 | **UNPACK Studio（7 视图）+ SQLite 持久化** | - | - | - | - | - |
-| AI 与审计报告 | **7 大模型内置引擎 + HTML/MD/JSON/SARIF 2.1.0** | - | - | - | - | - |
 
 ---
 
@@ -350,57 +318,59 @@ unpack workspace delete <WORKSPACE_ID>
 ```text
 src/unpack/
 ├── __init__.py                 # 统一版本号 SSoT (__version__) 与包元数据
-├── logging_config.py           # 统一结构化日志配置 (get_logger / configure_logging)
+├── logging_config.py           # 统一结构化日志配置（严格隔离 stderr，保障 JSON/SARIF stdout 纯净）
 ├── py.typed                    # PEP 561 类型注解标记
-├── cli/ & cli_format.py        # 模块化 CLI（18 顶级命令 + ai(4) + workspace(6) + Rich 格式化门面）
-├── i18n.py & _i18n_*.py        # EN/ZH 双语目录（100% 键位对齐）
+├── cli/ & cli_format.py        # 模块化 CLI（20 顶级命令 + ai(4) + workspace(6) + NO_COLOR/TERM=dumb TUI）
+├── i18n.py & _i18n_*.py        # EN/ZH 双语目录（715 键 100% 键位与占位符对齐）
 ├── core/
-│   ├── signatures.py           # 24 家壳厂商特征定义与版本规则库
-│   ├── scanner.py              # 6 维加权壳识别引擎
-│   ├── inspector.py            # APK 深度静态检视（Manifest / 签名 / 权限 / ELF / DEX）
-│   ├── dispatcher.py           # 三引擎策略路由与失败降级调度器
+│   ├── signatures.py           # 30 家保护壳特征库 + 跨平台移动框架识别签名库
+│   ├── scanner.py              # 6 维加权壳识别、框架消歧与 UPX/OLLVM/JNI-VMP 检测引擎
+│   ├── inspector.py            # APK 深度静态检视（流式防炸弹 + Manifest/v1-v3.1 签名/权限/组件/ELF/DEX）
+│   ├── dispatcher.py           # 反 Frida 风险感知的三引擎路由与失败降级调度器
 │   ├── pipeline.py             # CLI 与 Studio 共享的 6 阶段引导式流水线规划与离线执行器
-│   ├── ai_engine.py            # 内置 7 大模型 AI 逆向引擎（SSRF 校验 + 密钥脱敏）
-│   ├── workspace_store.py      # SQLite 持久化工作区（原子事务快照包导入导出）
-│   ├── reporting/              # 商业级报告子包（quality / audit / markdown / sarif / html）
+│   ├── ai_engine.py            # 内置免 Key 离线专家引擎 + 7 大模型客户端（防提示词注入 + SSRF 防护）
+│   ├── workspace_store.py      # SQLite WAL 0600 持久化工作区（quick_check 损坏隔离 + 索引自愈 + 原子导入）
+│   ├── reporting/              # 高管级 HTML5 安全档案 / GFM Markdown / JSON / GitHub SARIF 2.1.0 渲染器
 │   ├── reporter.py             # 报告门面（向后兼容导出）
-│   ├── doctor.py               # 环境、依赖、设备与引擎体检
-│   ├── dedup.py                # 流式 SHA-256 DEX 去重
-│   ├── fingerprint.py          # 运行时 /proc 壳行为指纹
-│   └── errors.py               # 结构化领域异常
+│   ├── doctor.py               # 环境、依赖、内核/SELinux、隐匿 Frida 27042 端口与引擎体检
+│   ├── dedup.py                # FIPS 安全多偏移 BLAKE2b + SHA-256 流式 DEX 去重
+│   ├── fingerprint.py          # 运行时 /proc 行为指纹（Seccomp BPF / TracerPid / RWX / memfd / 保护壳 SO）
+│   └── errors.py               # 结构化领域异常与语义退出码映射
 ├── engines/
 │   ├── base.py                 # 引擎抽象接口、DumpOptions 与 unavailable_reason 契约
-│   ├── memory_engine.py        # Memory 引擎（零注入 + 多进程 + VDEX/OAT/CDEX + 滑动扫描）
-│   ├── frida_engine.py         # Frida 引擎（5 策略 + 7 项反检测 + Jailed USB 预检）
-│   ├── frida_scripts.py        # 统一 7 项反检测 JS、Jailed 设备检测与错误格式化
-│   ├── ebpf_engine.py          # eBPF 引擎（APEX libdexfile.so + bpftrace -l 验证 + 安全偏移）
-│   ├── active_invoke.py        # 主动调用（Frida 版 + 免 Frida App Exerciser 版）
-│   └── rescan.py               # 增量式组件触发重扫
+│   ├── memory_engine.py        # Memory 引擎（零注入 + 多进程/Zygote + 抹头 DEX/VDEX/OAT/CDEX 雕刻）
+│   ├── frida_engine.py         # Frida 引擎（Android 10–15 libdexfile.so + 抹头恢复 + 2 MiB 分块流式 RPC）
+│   ├── frida_guard.py          # 早期启动生存控制器与 ADB 信号/组件校验
+│   ├── frida_scripts.py        # 纵深 /proc 与反自杀绕过 JS、指令陷阱跳过与诊断探针
+│   ├── frida_seccomp_guard.js  # Stage-1 多架构（arm64/arm/x64/ia32）Seccomp 拦截脚本
+│   ├── ebpf_engine.py          # eBPF 引擎（APEX libdexfile.so + Standard/Compact/抹头 DEX 内核探针）
+│   ├── active_invoke.py        # 主动调用（多 DEX 安全命名 + 事件驱动完成等待 + 免 Frida Exerciser）
+│   └── rescan.py               # 多 PID 增量式组件触发重扫与抹头恢复
 ├── repair/
-│   ├── dex_parser.py           # DEX 完整解析器
-│   ├── dex_repair.py           # 10 步修复流水线 + Diff 对比
-│   ├── verifier.py             # 完整性校验与覆盖率指标
-│   ├── codeitem_merger.py      # 主动调用 CodeItem 回填合并
-│   ├── reassemble.py           # multi-DEX 布局重组
-│   └── oat_parser.py           # OAT 容器解析（Android 5–7）
+│   ├── dex_parser.py           # DEX 035–041 / CDEX 解析器（5 字节 LEB128 校验 + 防解析炸弹钳制）
+│   ├── dex_repair.py           # 10 步对抗级修复流水线 + Diff 对比
+│   ├── verifier.py             # 结构完整性校验与方法覆盖率指标
+│   ├── codeitem_merger.py      # 字节码质量评分与多次捕获择优 CodeItem 回填合并
+│   ├── reassemble.py           # 流式安全 multi-DEX 布局重组
+│   └── oat_parser.py           # OAT / VDEX 容器解析与防诱饵头 DEX 提取
 ├── analysis/
-│   ├── dex_inspector.py        # 交互式 DEX 浏览器与 IOC 提取
-│   ├── disasm.py               # Dalvik 字节码反汇编器
-│   ├── ioc.py                  # 共享预编译 IOC 特征正则库（URL / IP / 敏感凭据）
-│   ├── native.py               # 原生 ELF .so 安全特征与风险分析
-│   ├── xref.py                 # 交叉引用索引（字符串/方法/反射/字段）
-│   └── vmp.py                  # 方法级 VMP / NOP 分类器
-├── export/fart.py              # FART 格式导出（fart.bin + fart.txt）
-├── repack/repacker.py          # APK 重打包（流式 SHA-256）
+│   ├── dex_inspector.py        # 交互式 DEX 浏览器与流式安全加载
+│   ├── disasm.py               # 全 256 指令集 + 变长 switch/array 载荷 Dalvik 反汇编器
+│   ├── ioc.py                  # 高信噪比 IOC 分类引擎（密钥细分/弱加密/动态加载/C2 域名/去 Schema 噪音）
+│   ├── native.py               # 原生 ELF .so 分析（无节表 PT_LOAD 恢复 / OLLVM CFF / RegisterNatives / 熵）
+│   ├── xref.py                 # 载荷感知的精准交叉引用索引（字符串/方法/类型/反射/字段）
+│   └── vmp.py                  # 方法级 VMP / NOP / JNI 桥接与 Dalvik 控制流平坦化分类器
+├── export/fart.py              # 多格式 FART 导出与解析器（fart.bin + 官方 base64 CodeItem fart.txt）
+├── repack/repacker.py          # 4096B 页对齐 .so + 4B resources.arsc 安全 APK 重打包
 ├── utils/
-│   ├── fs.py                   # 原子 JSON 写入、流式 SHA-256、安全文件名清洗、UNPACK_HOME
-│   ├── adb.py                  # 集中式 ADB 设备管理与 /proc 辅助
-│   ├── apk.py                  # APK / Split APK 解析
-│   ├── wait.py                 # 智能等待（线程稳定化 + logcat）
-│   └── exerciser.py            # 免 Frida App 交互触发器
-├── web.py & studio/            # UNPACK Studio（Flask Blueprints / Services / 安全中间件）
-├── templates/ & static/        # 零 CDN 双语前端资源（Dark/Light + 7 视图）
-tests/                          # 487 个自动化单元测试与回归测试
+│   ├── fs.py                   # 原子 JSON 写入、流式防伪造头 Zip-Bomb 读取与防符号链接解压
+│   ├── adb.py                  # 参数强校验 ADB 设备管理与 /proc 内存读取
+│   ├── apk.py                  # 防炸弹预检 APK / Split APK Manifest 解析
+│   ├── wait.py                 # 自适应智能等待（hidepid=2 回退 + 抖动容忍 + logcat）
+│   └── exerciser.py            # 分辨率自适应免 Frida App 组件与广播触发器
+├── web.py & studio/            # UNPACK Studio（Flask Blueprints / 同源 CSRF 与路径沙箱 / TTL 任务池）
+├── templates/ & static/        # 零 CDN 高精密双语前端（⌘K 命令面板 + 快捷键体系 + 7 视图）
+tests/                          # 600+ 自动化单元、对抗模糊测试、Node VM XSS/BPF 与端到端契约回归测试
 docs/                           # GitHub Pages 商业产品站点（中英双语 + Dark/Light + 交互式架构图）
 ```
 

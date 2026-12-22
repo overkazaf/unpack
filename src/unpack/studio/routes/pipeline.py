@@ -1,4 +1,4 @@
-"""Pipeline planning, async job execution, and SSE streaming routes."""
+"""Pipeline planning, async job execution, cleanup, and SSE streaming routes."""
 
 from __future__ import annotations
 
@@ -146,7 +146,15 @@ def api_v1_sample_pipeline(sample_id: str):
 
 @bp.get("/api/v1/jobs")
 def api_v1_jobs():
-    return jsonify(jobs=get_ctx().job_mgr.list_all())
+    job_mgr = get_ctx().job_mgr
+    return jsonify(jobs=job_mgr.list_all(), stats=job_mgr.stats())
+
+
+@bp.post("/api/v1/jobs/cleanup")
+def api_v1_jobs_cleanup():
+    job_mgr = get_ctx().job_mgr
+    cleared = job_mgr.clear_finished()
+    return jsonify(cleared=cleared, jobs=job_mgr.list_all(), stats=job_mgr.stats())
 
 
 @bp.get("/api/v1/jobs/<job_id>")
@@ -157,11 +165,23 @@ def api_v1_job_detail(job_id: str):
     return jsonify(job)
 
 
+@bp.delete("/api/v1/jobs/<job_id>")
+def api_v1_job_delete(job_id: str):
+    outcome = get_ctx().job_mgr.delete_job(job_id)
+    if outcome == "not_found":
+        return api_error("Job not found", "NOT_FOUND", 404)
+    if outcome == "running":
+        return api_error("Cannot delete a running job; cancel it first", "JOB_RUNNING", 409)
+    return jsonify(deleted=True, job_id=job_id)
+
+
 @bp.post("/api/v1/jobs/<job_id>/cancel")
 def api_v1_job_cancel(job_id: str):
-    if not get_ctx().job_mgr.cancel(job_id):
+    job_mgr = get_ctx().job_mgr
+    if not job_mgr.cancel(job_id):
         return api_error("Job not found", "NOT_FOUND", 404)
-    return jsonify(cancelled=True, job_id=job_id)
+    cur = job_mgr.get(job_id)
+    return jsonify(cancelled=True, job_id=job_id, status=(cur or {}).get("status", "cancelled"))
 
 
 @bp.get("/api/v1/jobs/<job_id>/events")

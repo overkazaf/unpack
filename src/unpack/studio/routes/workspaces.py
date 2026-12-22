@@ -13,7 +13,7 @@ from unpack.studio.schemas import (
     parse_bool,
     parse_int,
 )
-from unpack.studio.security import safe_filename
+from unpack.studio.security import safe_content_disposition, safe_filename
 
 bp = Blueprint("studio_workspaces", __name__)
 
@@ -142,7 +142,9 @@ def api_v1_workspace_export(ws_id: str):
     ws_name = safe_filename(bundle["workspace"]["name"], "workspace")
     payload = json.dumps(bundle, indent=2, ensure_ascii=False)
     resp = Response(payload, mimetype="application/json; charset=utf-8")
-    resp.headers["Content-Disposition"] = f'attachment; filename="{ws_name}_workspace.json"'
+    resp.headers["Content-Disposition"] = safe_content_disposition(
+        f"{ws_name}_workspace.json", "workspace.json"
+    )
     return resp
 
 

@@ -1,18 +1,24 @@
-"""Scan, APK inspect, DEX browser, disassembly, VMP, and Xref routes."""
+"""Scan, APK inspect, DEX browser, disassembly, VMP, Xref, and IOC routes."""
 
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
 from unpack.studio.routes import get_ctx
-from unpack.studio.schemas import api_error, parse_bool, parse_int
+from unpack.studio.schemas import api_error, parse_bool, parse_int, validate_string_category
 from unpack.studio.services.analysis import (
+    InvalidDexError,
+    aggregate_ioc_items,
     aggregate_vmp_analysis,
     analyze_xref_dex_bytes,
     scan_apk_rich,
 )
 
 bp = Blueprint("studio_analysis", __name__)
+
+_INVALID_DEX_HINT = (
+    "Run Repair & Verify Lab to fix corrupted DEX headers, or use Live Device Dump if DEX payloads are encrypted."
+)
 
 
 @bp.post("/api/v1/samples/<sample_id>/scan")
@@ -91,7 +97,10 @@ def api_v1_sample_dex_classes(sample_id: str, dex_name: str):
     except ValueError as exc:
         return api_error(str(exc), "BAD_REQUEST", 400)
 
-    browser = ctx.get_dex_browser(sample, dex_name)
+    try:
+        browser = ctx.get_dex_browser(sample, dex_name)
+    except InvalidDexError as exc:
+        return api_error(str(exc), "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
     if browser is None:
         return api_error(f"DEX '{dex_name}' not found", "NOT_FOUND", 404)
 
@@ -112,7 +121,10 @@ def api_v1_sample_dex_class_detail(sample_id: str, dex_name: str):
     class_name = request.args.get("name", "")
     if not class_name:
         return api_error("Missing 'name' query parameter", "BAD_REQUEST", 400)
-    browser = ctx.get_dex_browser(sample, dex_name)
+    try:
+        browser = ctx.get_dex_browser(sample, dex_name)
+    except InvalidDexError as exc:
+        return api_error(str(exc), "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
     if browser is None:
         return api_error(f"DEX '{dex_name}' not found", "NOT_FOUND", 404)
     detail = browser.inspect_class(class_name)
@@ -141,7 +153,10 @@ def api_v1_sample_dex_disasm(sample_id: str, dex_name: str):
     except ValueError as exc:
         return api_error(str(exc), "BAD_REQUEST", 400)
 
-    browser = ctx.get_dex_browser(sample, dex_name)
+    try:
+        browser = ctx.get_dex_browser(sample, dex_name)
+    except InvalidDexError as exc:
+        return api_error(str(exc), "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
     if browser is None:
         return api_error(f"DEX '{dex_name}' not found", "NOT_FOUND", 404)
     disasm = browser.disassemble_method(class_name, method_name, method_idx=method_idx, max_insns=max_insns)
@@ -158,13 +173,54 @@ def api_v1_sample_dex_strings(sample_id: str, dex_name: str):
         return api_error("Sample not found", "NOT_FOUND", 404)
     try:
         limit = parse_int(request.args.get("limit"), 100, min_val=1, max_val=500, name="limit")
+        category = validate_string_category(request.args.get("category", ""))
     except ValueError as exc:
         return api_error(str(exc), "BAD_REQUEST", 400)
-    browser = ctx.get_dex_browser(sample, dex_name)
+    try:
+        browser = ctx.get_dex_browser(sample, dex_name)
+    except InvalidDexError as exc:
+        return api_error(str(exc), "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
     if browser is None:
         return api_error(f"DEX '{dex_name}' not found", "NOT_FOUND", 404)
     q = request.args.get("q", "")
-    return jsonify(strings=browser.search_strings(query=q, limit=limit))
+    return jsonify(strings=browser.search_strings(query=q, limit=limit, category=category))
+
+
+@bp.get("/api/v1/samples/<sample_id>/iocs")
+def api_v1_sample_iocs(sample_id: str):
+    ctx = get_ctx()
+    sample = ctx.get_sample(sample_id)
+    if sample is None:
+        return api_error("Sample not found", "NOT_FOUND", 404)
+    try:
+        limit = parse_int(request.args.get("limit"), 200, min_val=1, max_val=500, name="limit")
+        category = validate_string_category(request.args.get("category", ""))
+    except ValueError as exc:
+        return api_error(str(exc), "BAD_REQUEST", 400)
+
+    selected_dex = (request.args.get("dex_name") or "").strip()
+    dex_entries = ctx.list_sample_dex_entries(sample)
+    if not dex_entries:
+        return api_error("No DEX files found in sample", "NO_DEX", 400)
+
+    target_names = [selected_dex] if selected_dex else [d["name"] for d in dex_entries[:8]]
+    sessions = []
+    parse_errors: list[str] = []
+    for dname in target_names:
+        try:
+            browser = ctx.get_dex_browser(sample, dname)
+        except InvalidDexError as exc:
+            parse_errors.append(str(exc))
+            continue
+        if browser is not None:
+            sessions.append((dname, browser))
+    if not sessions:
+        if parse_errors:
+            return api_error(parse_errors[0], "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
+        return api_error("Original sample DEX files are not available on disk", "FILE_UNAVAILABLE", 400)
+
+    q = request.args.get("q", "")
+    return jsonify(iocs=aggregate_ioc_items(sessions, query=q, category=category, limit=limit))
 
 
 @bp.post("/api/v1/samples/<sample_id>/vmp")

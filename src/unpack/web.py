@@ -18,22 +18,19 @@ from unpack.studio import (
     create_app,
     main,
 )
-from unpack.studio.schemas import (
-    api_error,
-    dir_fingerprint as _dir_fingerprint,
-    file_sha256 as _file_sha256,
-    normalize_lang as _normalize_lang,
-    parse_bool as _parse_bool,
-    parse_int as _parse_int,
-    utc_now_iso as _utc_now_iso,
-)
-from unpack.studio.security import (
-    discover_default_local_roots as _discover_default_local_roots,
-    is_valid_apk_zip as _is_valid_apk_zip,
-    is_valid_dex_header as _is_valid_dex_header,
-    resolve_allowed_local_path as _resolve_allowed_local_path,
-    safe_filename as _safe_filename,
-)
+from unpack.studio.schemas import api_error
+from unpack.studio.schemas import dir_fingerprint as _dir_fingerprint
+from unpack.studio.schemas import file_sha256 as _file_sha256
+from unpack.studio.schemas import normalize_lang as _normalize_lang
+from unpack.studio.schemas import parse_bool as _parse_bool
+from unpack.studio.schemas import parse_int as _parse_int
+from unpack.studio.schemas import utc_now_iso as _utc_now_iso
+from unpack.studio.security import discover_default_local_roots as _discover_default_local_roots
+from unpack.studio.security import is_valid_apk_zip as _is_valid_apk_zip
+from unpack.studio.security import is_valid_dex_header as _is_valid_dex_header
+from unpack.studio.security import resolve_allowed_local_path as _resolve_allowed_local_path
+from unpack.studio.security import safe_content_disposition as _safe_content_disposition
+from unpack.studio.security import safe_filename as _safe_filename
 
 __all__ = [
     "ALLOWED_UPLOAD_EXTS",
@@ -56,6 +53,7 @@ __all__ = [
     "_parse_bool",
     "_parse_int",
     "_resolve_allowed_local_path",
+    "_safe_content_disposition",
     "_safe_filename",
     "_utc_now_iso",
 ]
