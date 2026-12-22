@@ -7,7 +7,7 @@ from typing import Annotated
 import typer
 
 from unpack.cli import common
-from unpack.cli.format import C_HEADER, C_OK, render_error
+from unpack.cli.format import C_HEADER, C_OK, g_check, render_error
 from unpack.i18n import get_lang, t
 
 
@@ -30,8 +30,8 @@ def web(
             hint=t("cli.web.no_flask_hint", eff),
             lang=eff,
         )
-        raise typer.Exit(common.EXIT_ERROR)
+        raise typer.Exit(common.EXIT_ERROR) from None
 
-    common.console.print(f"  [{C_OK}]✓[/] [{C_HEADER}]UNPACK Studio[/]  http://{host}:{port}")
+    common.console.print(f"  [{C_OK}]{g_check()}[/] [{C_HEADER}]UNPACK Studio[/]  http://{host}:{port}")
     webapp = create_app()
     webapp.run(host=host, port=port, debug=False)

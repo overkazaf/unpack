@@ -8,12 +8,19 @@ compatibility.
 
 from __future__ import annotations
 
-from typing import Annotated, Optional
+from typing import Annotated
 
 from unpack.utils.apk import silence_androguard_logs
 
-# Suppress androguard's loguru noise before any subcommand import can trigger it.
+# Suppress third-party C++/loguru noise before any subcommand import can trigger it.
 silence_androguard_logs()
+try:
+    import lief as _lief  # type: ignore[import-not-found]
+
+    if hasattr(_lief, "logging") and hasattr(_lief.logging, "disable"):
+        _lief.logging.disable()
+except Exception:
+    pass
 
 import typer  # noqa: E402
 from rich.table import Table  # noqa: E402
@@ -21,7 +28,7 @@ from rich.table import Table  # noqa: E402
 from unpack import __version__  # noqa: E402
 from unpack.cli import common  # noqa: E402
 from unpack.cli.commands.ai import ai_app  # noqa: E402
-from unpack.cli.commands.analysis import vmp, xref  # noqa: E402
+from unpack.cli.commands.analysis import disasm, ioc, vmp, xref  # noqa: E402
 from unpack.cli.commands.dump import dump, rescan  # noqa: E402
 from unpack.cli.commands.pipeline import _render_offline_pipeline, pipeline  # noqa: E402
 from unpack.cli.commands.repair import export, reassemble, repack, repair, verify  # noqa: E402
@@ -39,10 +46,10 @@ from unpack.cli.common import (  # noqa: E402
     EXIT_NO_PACKER,
     EXIT_NOT_FOUND,
     EXIT_OK,
-    configure_consoles as _configure_consoles,
-    discover_dex_paths as _discover_dex_paths,
-    gate_low_confidence as _gate_low_confidence,
 )
+from unpack.cli.common import configure_consoles as _configure_consoles  # noqa: E402
+from unpack.cli.common import discover_dex_paths as _discover_dex_paths  # noqa: E402
+from unpack.cli.common import gate_low_confidence as _gate_low_confidence  # noqa: E402
 from unpack.cli.format import (  # noqa: E402
     C_DIM,
     C_INFO,
@@ -166,6 +173,8 @@ def _print_main_help() -> None:
         (
             t("cli.group.post", eff),
             [
+                ("disasm", t("cli.cmd.disasm", eff)),
+                ("ioc", t("cli.cmd.ioc", eff)),
                 ("vmp", t("cli.cmd.vmp", eff)),
                 ("xref", t("cli.cmd.xref", eff)),
                 ("export", t("cli.cmd.export", eff)),
@@ -205,6 +214,8 @@ def _print_main_help() -> None:
         (f"unpack doctor{lang_flag}", t("cli.example.doctor", eff)),
         (f"unpack scan app.apk -v{lang_flag}", t("cli.example.scan", eff)),
         (f"unpack inspect app.apk --permissions{lang_flag}", t("cli.example.inspect", eff)),
+        (f"unpack ioc app.apk -S high{lang_flag}", t("cli.example.ioc", eff)),
+        (f"unpack disasm classes.dex com.example.Main::onCreate{lang_flag}", t("cli.example.disasm", eff)),
         (f"unpack pipeline app.apk{lang_flag}", t("cli.example.pipeline", eff)),
         ("unpack dump app.apk --deep", t("cli.example.dump", eff)),
         ("unpack repair ./unpacked/ && unpack verify ./unpacked/", t("cli.example.repair", eff)),
@@ -233,7 +244,7 @@ def main(
         ),
     ] = False,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option(
             "--lang",
             "-L",
@@ -241,7 +252,7 @@ def main(
         ),
     ] = None,
     log_level: Annotated[
-        Optional[str],
+        str | None,
         typer.Option(
             "--log-level",
             help="Logging verbosity: debug | info | warning | error | critical | off (or UNPACK_LOG_LEVEL)",
@@ -280,6 +291,8 @@ app.command()(export)
 app.command()(repack)
 app.command()(rescan)
 app.command()(reassemble)
+app.command()(disasm)
+app.command()(ioc)
 app.command()(vmp)
 app.command()(xref)
 app.command()(report)
@@ -309,11 +322,13 @@ __all__ = [
     "analyze",
     "app",
     "build_pipeline_plan",
+    "disasm",
     "doctor",
     "dump",
     "export",
     "guide",
     "inspect",
+    "ioc",
     "main",
     "pipeline",
     "reassemble",

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 
 import typer
 
@@ -14,6 +15,7 @@ from unpack.cli.format import (
     C_DIM,
     C_OK,
     C_WARN,
+    g_check,
     print_repair_summary,
     print_verify_summary,
     render_error,
@@ -35,7 +37,7 @@ def repair(
         typer.Option("--in-place", "-i", help="Overwrite original instead of creating *_repaired.dex"),
     ] = False,
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save results as JSON (use - for stdout)"),
     ] = None,
     fmt: Annotated[
@@ -43,11 +45,11 @@ def repair(
         typer.Option("--format", "-F", help="Output format: table | json | markdown | html | sarif"),
     ] = "table",
     out: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--out", "-o", help="Write --format report output to file"),
     ] = None,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--lang", "-L", help="Display/report language: en | zh | auto"),
     ] = None,
 ) -> None:
@@ -58,18 +60,30 @@ def repair(
     """
     eff = common.apply_lang(lang)
     fmt_l = fmt.strip().lower()
+    if fmt_l not in ("table", "json", "markdown", "md", "html", "sarif"):
+        common.fail_error(
+            t("err.unsupported_format", eff, fmt=fmt),
+            hint=t("err.valid_formats", eff, valid="table | json | markdown | html | sarif"),
+            error_code="INVALID_FORMAT",
+        )
     json_stdout = (output_json is not None and str(output_json) == "-") or (
-        fmt_l == "json" and out is None
+        fmt_l == "json" and (out is None or str(out) == "-")
     )
     report_fmt = fmt_l in ("markdown", "md", "html", "sarif")
-    pipe_mode = json_stdout or (report_fmt and (out is None or str(out) == "-"))
+    plain_stderr = report_fmt and (out is None or str(out) == "-")
+    pipe_mode = json_stdout or plain_stderr
 
     if not dex.exists():
-        common.fail_missing("Path", dex, json_stdout=json_stdout)
+        common.fail_missing("Path", dex, json_stdout=json_stdout, plain_stderr=plain_stderr)
 
     paths = common.discover_dex_paths(dex)
     if not paths:
-        common.fail_error(t("cli.no_dex_found", eff), json_stdout=json_stdout)
+        common.fail_error(
+            t("cli.no_dex_found", eff),
+            json_stdout=json_stdout,
+            plain_stderr=plain_stderr,
+            error_code="NO_DEX_FOUND",
+        )
 
     from unpack.repair.dex_repair import DexRepairPipeline
 
@@ -98,53 +112,71 @@ def repair(
             "output": str(r.output_path) if r.output_path else None,
         }
 
-    if pipe_mode:
-        repair_results = [_run_one(p) for p in paths]
-        if report_fmt:
-            from unpack.core.reporter import ReportGenerator, Reporter
+    try:
+        if pipe_mode:
+            repair_results = [_run_one(p) for p in paths]
+            if report_fmt:
+                from unpack.core.reporter import Reporter, ReportGenerator
 
-            audit = Reporter().build_audit_report(dex, repair_results=repair_results, lang=eff)
-            print(ReportGenerator.render(audit, fmt_l, lang=eff))
-        else:
-            print(json.dumps(repair_results, indent=2, ensure_ascii=False))
-        return
+                audit = Reporter().build_audit_report(dex, repair_results=repair_results, lang=eff)
+                print(ReportGenerator.render(audit, fmt_l, lang=eff))
+            else:
+                print(json.dumps(repair_results, indent=2, ensure_ascii=False))
+            return
 
-    repair_results = []
-    for p in paths:
-        with common.spinner(t("cli.spinner.repair", eff, name=p.name), show_time=False):
-            repair_results.append(_run_one(p))
+        repair_results = []
+        for p in paths:
+            with common.spinner(t("cli.spinner.repair", eff, name=p.name), show_time=False):
+                repair_results.append(_run_one(p))
+    except Exception as exc:
+        common.handle_cli_exception(
+            exc,
+            target=dex,
+            json_stdout=json_stdout,
+            plain_stderr=plain_stderr,
+        )
 
     if report_fmt and out is not None:
-        from unpack.core.reporter import ReportGenerator, Reporter
+        from unpack.core.reporter import Reporter, ReportGenerator
 
         audit = Reporter().build_audit_report(dex, repair_results=repair_results, lang=eff)
-        out.write_text(ReportGenerator.render(audit, fmt_l, lang=eff))
-        common.console.print(f"  [{C_OK}]✓[/] {safe(t('cli.report_written', eff, path=out))}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(ReportGenerator.render(audit, fmt_l, lang=eff), encoding="utf-8")
+        common.console.print(f"  [{C_OK}]{g_check()}[/] {safe(t('cli.report_written', eff, path=out))}")
     else:
         print_repair_summary(common.console, repair_results, lang=eff)
         ok = sum(1 for r in repair_results if r["success"])
-        common.console.print(f"  [{C_OK}]{ok}[/]/{len(paths)} repaired")
+        common.console.print(f"  [{C_OK}]{safe(t('cli.repair.count_summary', eff, ok=ok, total=len(paths)))}[/]")
 
     if output_json:
-        output_json.write_text(json.dumps(repair_results, indent=2, ensure_ascii=False))
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(repair_results, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
     elif fmt_l == "json" and out is not None:
-        out.write_text(json.dumps(repair_results, indent=2, ensure_ascii=False))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(repair_results, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=out))}[/]")
 
     if not common.is_quiet() and not report_fmt:
         lf = " --lang zh" if eff == "zh" else ""
         render_next_steps(
             common.console,
-            [(f"unpack verify {dex}{lf}", t("cli.next.verify_repaired", eff))],
+            [
+                (f"unpack verify {dex}{lf}", t("cli.next.verify_repaired", eff)),
+                (f"unpack report {dex} -F html -o audit.html{lf}", t("cli.next.commercial_report", eff)),
+            ],
             lang=eff,
         )
 
 
 def verify(
     path: Annotated[Path, typer.Argument(help="DEX file or directory of DEX files")],
+    strict: Annotated[
+        bool,
+        typer.Option("--strict", help="Exit with code 1 when any DEX fails verification"),
+    ] = False,
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save results as JSON (use - for stdout)"),
     ] = None,
     fmt: Annotated[
@@ -152,11 +184,11 @@ def verify(
         typer.Option("--format", "-F", help="Output format: table | json | markdown | html | sarif"),
     ] = "table",
     out: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--out", "-o", help="Write --format report output to file"),
     ] = None,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--lang", "-L", help="Display/report language: en | zh | auto"),
     ] = None,
 ) -> None:
@@ -167,18 +199,30 @@ def verify(
     """
     eff = common.apply_lang(lang)
     fmt_l = fmt.strip().lower()
+    if fmt_l not in ("table", "json", "markdown", "md", "html", "sarif"):
+        common.fail_error(
+            t("err.unsupported_format", eff, fmt=fmt),
+            hint=t("err.valid_formats", eff, valid="table | json | markdown | html | sarif"),
+            error_code="INVALID_FORMAT",
+        )
     json_stdout = (output_json is not None and str(output_json) == "-") or (
-        fmt_l == "json" and out is None
+        fmt_l == "json" and (out is None or str(out) == "-")
     )
     report_fmt = fmt_l in ("markdown", "md", "html", "sarif")
-    pipe_mode = json_stdout or (report_fmt and (out is None or str(out) == "-"))
+    plain_stderr = report_fmt and (out is None or str(out) == "-")
+    pipe_mode = json_stdout or plain_stderr
 
     if not path.exists():
-        common.fail_missing("Path", path, json_stdout=json_stdout)
+        common.fail_missing("Path", path, json_stdout=json_stdout, plain_stderr=plain_stderr)
 
     paths = common.discover_dex_paths(path)
     if not paths:
-        common.fail_error(t("cli.no_dex_found", eff), json_stdout=json_stdout)
+        common.fail_error(
+            t("cli.no_dex_found", eff),
+            json_stdout=json_stdout,
+            plain_stderr=plain_stderr,
+            error_code="NO_DEX_FOUND",
+        )
 
     from unpack.repair.verifier import DexVerifier
 
@@ -187,70 +231,111 @@ def verify(
     def _as_dict(name: str, result: Any) -> dict[str, Any]:
         return {"file": name, "valid": result.valid, "issues": result.issues, "stats": result.stats}
 
-    if pipe_mode:
-        all_results = [_as_dict(p.name, verifier.verify(p)) for p in paths]
-        if report_fmt:
-            from unpack.core.reporter import ReportGenerator, Reporter
+    try:
+        if pipe_mode:
+            all_results = [_as_dict(p.name, verifier.verify(p)) for p in paths]
+            if report_fmt:
+                from unpack.core.reporter import Reporter, ReportGenerator
 
-            audit = Reporter().build_audit_report(path, verify_results=all_results, lang=eff)
-            print(ReportGenerator.render(audit, fmt_l, lang=eff))
-        else:
-            print(json.dumps(all_results, indent=2, ensure_ascii=False))
-        return
+                audit = Reporter().build_audit_report(path, verify_results=all_results, lang=eff)
+                print(ReportGenerator.render(audit, fmt_l, lang=eff))
+            else:
+                print(json.dumps(all_results, indent=2, ensure_ascii=False))
+            if strict and any(not r["valid"] for r in all_results):
+                raise typer.Exit(common.EXIT_ERROR)
+            return
 
-    all_results: list[dict[str, Any]] = []
-    for p in paths:
-        with common.spinner(t("cli.spinner.verify", eff, name=p.name), show_time=False):
-            result = verifier.verify(p)
-        all_results.append(_as_dict(p.name, result))
+        all_results: list[dict[str, Any]] = []
+        for p in paths:
+            with common.spinner(t("cli.spinner.verify", eff, name=p.name), show_time=False):
+                result = verifier.verify(p)
+            all_results.append(_as_dict(p.name, result))
+    except Exception as exc:
+        common.handle_cli_exception(
+            exc,
+            target=path,
+            json_stdout=json_stdout,
+            plain_stderr=plain_stderr,
+        )
 
     if report_fmt and out is not None:
-        from unpack.core.reporter import ReportGenerator, Reporter
+        from unpack.core.reporter import Reporter, ReportGenerator
 
         audit = Reporter().build_audit_report(path, verify_results=all_results, lang=eff)
-        out.write_text(ReportGenerator.render(audit, fmt_l, lang=eff))
-        common.console.print(f"  [{C_OK}]✓[/] {safe(t('cli.report_written', eff, path=out))}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(ReportGenerator.render(audit, fmt_l, lang=eff), encoding="utf-8")
+        common.console.print(f"  [{C_OK}]{g_check()}[/] {safe(t('cli.report_written', eff, path=out))}")
     else:
         print_verify_summary(common.console, all_results, lang=eff)
 
     if output_json:
-        output_json.write_text(json.dumps(all_results, indent=2, ensure_ascii=False))
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(all_results, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
     elif fmt_l == "json" and out is not None:
-        out.write_text(json.dumps(all_results, indent=2, ensure_ascii=False))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(all_results, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=out))}[/]")
 
     failed = [r for r in all_results if not r["valid"]]
-    if not common.is_quiet() and not report_fmt and failed:
+    if not common.is_quiet() and not report_fmt:
         lf = " --lang zh" if eff == "zh" else ""
-        render_next_steps(
-            common.console,
-            [(f"unpack repair {path}{lf}", t("cli.next.repair_failing", eff, count=len(failed)))],
-            lang=eff,
-        )
+        if failed:
+            render_next_steps(
+                common.console,
+                [(f"unpack repair {path}{lf}", t("cli.next.repair_failing", eff, count=len(failed)))],
+                lang=eff,
+            )
+        else:
+            render_next_steps(
+                common.console,
+                [
+                    (f"unpack vmp {path}{lf}", t("cli.next.verify_vmp", eff)),
+                    (f"unpack ioc {path}{lf}", t("cli.next.inspect_ioc", eff)),
+                    (f"unpack report {path} -F html -o audit.html{lf}", t("cli.next.commercial_report", eff)),
+                ],
+                lang=eff,
+            )
+
+    if strict and failed:
+        raise typer.Exit(common.EXIT_ERROR)
 
 
 def export(
-    dex_dir: Annotated[Path, typer.Argument(help="Directory containing dumped DEX files")],
+    dex_dir: Annotated[Path, typer.Argument(help="DEX file or directory containing dumped DEX files")],
     output: Annotated[Path, typer.Option("--output", "-o", help="Output directory")] = Path("./fart_export"),
     format: Annotated[str, typer.Option("--format", "-f", help="Export format: fart")] = "fart",
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save export summary as JSON (use - for stdout)"),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", "-L", help="Display language: en | zh | auto"),
     ] = None,
 ) -> None:
     """Export dumped DEX files in alternative formats (e.g., FART bin/txt)."""
+    eff = common.apply_lang(lang)
     json_stdout = output_json is not None and str(output_json) == "-"
 
     if format != "fart":
-        common.fail_error(f"Unknown format: {format}", json_stdout=json_stdout, hint="Supported formats: fart")
+        common.fail_error(
+            t("err.unsupported_format", eff, fmt=format),
+            json_stdout=json_stdout,
+            hint=t("err.valid_formats", eff, valid="fart"),
+            error_code="INVALID_FORMAT",
+        )
 
     if not dex_dir.exists():
         common.fail_missing("Directory", dex_dir, json_stdout=json_stdout)
 
-    dex_files = sorted(dex_dir.glob("*.dex"))
+    dex_files = sorted(dex_dir.glob("*.dex")) if dex_dir.is_dir() else [dex_dir]
     if not dex_files:
-        common.fail_error(f"No DEX files found in {dex_dir}", json_stdout=json_stdout)
+        common.fail_error(
+            t("cli.no_dex_in_dir", eff, path=dex_dir),
+            json_stdout=json_stdout,
+            error_code="NO_DEX_FOUND",
+        )
 
     from unpack.export.fart import FartExporter
 
@@ -258,16 +343,23 @@ def export(
     total_methods = 0
     exported_files: list[dict[str, Any]] = []
 
-    for dex_path in dex_files:
-        result = exporter.export(dex_path, output)
-        total_methods += result.method_count
-        exported_files.append(
-            {
-                "dex": dex_path.name,
-                "methods": result.method_count,
-                "bin": str(result.bin_path),
-            }
-        )
+    try:
+        with common.spinner(
+            t("cli.spinner.export", eff, count=len(dex_files), fmt=format.upper()),
+            enabled=not json_stdout,
+        ):
+            for dex_path in dex_files:
+                result = exporter.export(dex_path, output)
+                total_methods += result.method_count
+                exported_files.append(
+                    {
+                        "dex": dex_path.name,
+                        "methods": result.method_count,
+                        "bin": str(result.bin_path),
+                    }
+                )
+    except Exception as exc:
+        common.handle_cli_exception(exc, target=dex_dir, json_stdout=json_stdout)
 
     payload = {
         "format": format,
@@ -285,45 +377,72 @@ def export(
     ]
     render_table(
         common.console,
-        [("DEX File", {}), ("Methods", {"justify": "right"}), ("Output", {})],
+        [
+            (t("fmt.col.dex_file", eff), {}),
+            (t("cli.export.col.methods", eff), {"justify": "right"}),
+            (t("fmt.col.output", eff), {}),
+        ],
         rows,
-        title="FART Export",
+        title=t("cli.export.title", eff),
     )
-    common.console.print(f"  [{C_OK}]✓[/] Exported {total_methods:,} methods in FART format to [path]{safe(output)}[/]")
+    common.console.print(f"  [{C_OK}]{g_check()}[/] {safe(t('cli.export.done', eff, total=total_methods, output=output))}")
 
     if output_json:
-        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False))
-        common.console.print(f"  [{C_DIM}]Saved to {safe(output_json)}[/]")
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
 
 
 def repack(
     apk: Annotated[Path, typer.Argument(help="Original APK file")],
     dex_dir: Annotated[Path, typer.Argument(help="Directory with dumped/repaired DEX files")],
     output: Annotated[Path, typer.Option("--output", "-o", help="Output directory")] = Path("./repacked"),
+    fmt: Annotated[str, typer.Option("--format", "-F", help="Output format: table | json")] = "table",
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save result as JSON (use - for stdout)"),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", "-L", help="Display language: en | zh | auto"),
     ] = None,
 ) -> None:
     """Repack dumped DEX into an analyzable APK."""
-    pipe_mode = output_json is not None and str(output_json) == "-"
+    eff = common.apply_lang(lang)
+    pipe_mode = fmt.strip().lower() == "json" or (output_json is not None and str(output_json) == "-")
 
     if not apk.exists():
         common.fail_missing("APK", apk, json_stdout=pipe_mode)
     if not dex_dir.exists():
         common.fail_missing("DEX directory", dex_dir, json_stdout=pipe_mode)
+    if not zipfile.is_zipfile(apk):
+        common.fail_error(
+            t("err.corrupt_apk", eff, path=apk),
+            json_stdout=pipe_mode,
+            hint=t("err.corrupt_apk_hint", eff, path=apk),
+            error_code="INVALID_APK",
+        )
 
     from unpack.repack.repacker import Repacker
 
-    repacker = Repacker()
-    with common.spinner(f"Repacking {apk.name}...", enabled=not pipe_mode):
-        result = repacker.repack(apk, dex_dir, output)
+    try:
+        repacker = Repacker()
+        with common.spinner(t("cli.spinner.repack", eff, name=apk.name), enabled=not pipe_mode):
+            result = repacker.repack(apk, dex_dir, output)
+    except Exception as exc:
+        common.handle_cli_exception(exc, target=apk, json_stdout=pipe_mode)
 
     if not result.success:
         if pipe_mode:
-            print(json.dumps({"success": False, "error": result.error}, indent=2, ensure_ascii=False))
+            print(
+                json.dumps(
+                    {"success": False, "error": result.error, "code": "REPACK_FAILED"},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
             raise typer.Exit(common.EXIT_ERROR)
-        render_error(common.console, "Repack failed", detail=result.error)
+        render_error(common.console, t("cli.repack.failed", eff), detail=result.error, lang=eff)
         raise typer.Exit(common.EXIT_ERROR)
 
     payload = {
@@ -339,55 +458,88 @@ def repack(
 
     render_kv_card(
         common.console,
-        "REPACK COMPLETE",
+        t("cli.repack.complete", eff),
         [
-            ("Summary", f"Repacked [{C_OK}]{result.dex_count}[/] DEX file(s), preserved [{C_OK}]{result.resources_preserved}[/] resource(s)"),
-            ("Output", f"[path]{safe(result.output_path)}[/]"),
+            (
+                t("fmt.col.summary", eff),
+                safe(t("cli.repack.summary", eff, dex_count=result.dex_count, resources=result.resources_preserved)),
+            ),
+            (t("fmt.col.output", eff), f"[path]{safe(result.output_path)}[/]"),
         ],
         border_style=C_OK,
         title_style=f"bold {C_OK}",
     )
 
     if output_json:
-        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False))
-        common.console.print(f"  [{C_DIM}]Saved to {safe(output_json)}[/]")
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
 
     if not common.is_quiet():
-        render_next_steps(common.console, [(f"jadx-gui {result.output_path}", "open repacked APK in JADX")])
+        render_next_steps(
+            common.console,
+            [(f"jadx-gui {result.output_path}", t("cli.next.open_jadx", eff))],
+            lang=eff,
+        )
 
 
 def reassemble(
     apk: Annotated[Path, typer.Argument(help="Original APK file")],
     dex_dir: Annotated[Path, typer.Argument(help="Directory with dumped DEX files")],
+    fmt: Annotated[str, typer.Option("--format", "-F", help="Output format: table | json")] = "table",
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save class mapping summary as JSON (use - for stdout)"),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", "-L", help="Display language: en | zh | auto"),
     ] = None,
 ) -> None:
     """Map dumped DEX classes back to original APK DEX numbering."""
     from unpack.repair.reassemble import ClassMapper, DexClassLister
 
-    json_stdout = output_json is not None and str(output_json) == "-"
+    eff = common.apply_lang(lang)
+    json_stdout = fmt.strip().lower() == "json" or (output_json is not None and str(output_json) == "-")
 
     if not apk.exists():
         common.fail_missing("APK", apk, json_stdout=json_stdout)
     if not dex_dir.exists():
         common.fail_missing("Path", dex_dir, json_stdout=json_stdout)
+    if not zipfile.is_zipfile(apk):
+        common.fail_error(
+            t("err.corrupt_apk", eff, path=apk),
+            json_stdout=json_stdout,
+            hint=t("err.corrupt_apk_hint", eff, path=apk),
+            error_code="INVALID_APK",
+        )
 
     lister = DexClassLister()
     mapper = ClassMapper()
 
-    with common.spinner("Reading original APK classes...", enabled=not json_stdout):
-        original = lister.list_from_apk(apk)
+    try:
+        with common.spinner(t("cli.spinner.inspect_apk", eff, name=apk.name), enabled=not json_stdout):
+            original = lister.list_from_apk(apk)
+    except Exception as exc:
+        common.handle_cli_exception(exc, target=apk, json_stdout=json_stdout)
+
     if not original:
-        common.fail_error("No classes*.dex found in APK.", json_stdout=json_stdout)
+        common.fail_error(
+            t("cli.reassemble.no_apk_dex", eff),
+            json_stdout=json_stdout,
+            error_code="NO_DEX_FOUND",
+        )
 
     dex_paths = common.discover_dex_paths(dex_dir)
     if not dex_paths:
-        common.fail_error(f"No DEX files found in: {dex_dir}", json_stdout=json_stdout)
+        common.fail_error(
+            t("cli.no_dex_in_dir", eff, path=dex_dir),
+            json_stdout=json_stdout,
+            error_code="NO_DEX_FOUND",
+        )
 
     dumped: dict[str, list[str]] = {}
-    with common.spinner(f"Reading {len(dex_paths)} dumped DEX file(s)...", enabled=not json_stdout):
+    with common.spinner(t("cli.spinner.reassemble", eff, count=len(dex_paths)), enabled=not json_stdout):
         for p in dex_paths:
             try:
                 dumped[p.name] = lister.list_from_file(p)
@@ -415,12 +567,18 @@ def reassemble(
         rows.append([f"[{C_WARN}](unmapped)[/]", f"[{C_WARN}]{unmapped_count:,}[/]"])
     render_table(
         common.console,
-        [("Original DEX", {}), ("Classes Mapped", {"justify": "right"})],
+        [
+            (t("cli.reassemble.col.orig", eff), {}),
+            (t("cli.reassemble.col.mapped", eff), {"justify": "right"}),
+        ],
         rows,
-        title="DEX Class Reassembly",
+        title=t("cli.reassemble.title", eff),
     )
-    common.console.print(f"  [{C_OK}]{classes_mapped:,}[/] mapped, [{C_WARN}]{classes_unmapped:,}[/] unmapped")
+    common.console.print(
+        f"  [{C_OK}]{safe(t('cli.reassemble.summary', eff, mapped=classes_mapped, unmapped=classes_unmapped))}[/]"
+    )
 
     if output_json:
-        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False))
-        common.console.print(f"  [{C_DIM}]Saved to {safe(output_json)}[/]")
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")

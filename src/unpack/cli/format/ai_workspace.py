@@ -19,6 +19,12 @@ from unpack.cli.format.theme import (
     C_WARN,
     eff_lang,
     format_bytes,
+    g_active,
+    g_check,
+    g_dash,
+    g_dot,
+    g_star,
+    is_dumb_term,
     render_severity_badge,
     safe,
 )
@@ -34,6 +40,8 @@ def print_ai_config(
 ) -> None:
     """Render public AI provider configuration (never displays raw API keys) and presets."""
     eff = eff_lang(lang)
+    dash = g_dash()
+    dot = g_dot()
     enabled = bool(config_pub.get("enabled", True))
     configured = bool(config_pub.get("configured", False))
     if not enabled:
@@ -54,15 +62,15 @@ def print_ai_config(
         key_str = f"[{C_WARN}]{safe(t('ai.key.missing', eff))}[/]"
 
     params_str = (
-        f"temp={config_pub.get('temperature', 0.2)} · "
-        f"max_tokens={config_pub.get('max_tokens', 2048)} · "
+        f"temp={config_pub.get('temperature', 0.2)} {dot} "
+        f"max_tokens={config_pub.get('max_tokens', 2048)} {dot} "
         f"timeout={config_pub.get('timeout_seconds', 60)}s"
     )
     rows: list[tuple[str, str]] = [
         (t("ai.kv.status", eff), status_str),
-        (t("ai.kv.provider", eff), f"[{C_INFO} bold]{safe(config_pub.get('provider') or '—')}[/] [{C_DIM}]({safe(config_pub.get('protocol') or 'openai')})[/]"),
-        (t("ai.kv.model", eff), f"[{C_ACCENT}]{safe(config_pub.get('model') or '—')}[/]"),
-        (t("ai.kv.base_url", eff), f"[path]{safe(config_pub.get('base_url') or '—')}[/]"),
+        (t("ai.kv.provider", eff), f"[{C_INFO} bold]{safe(config_pub.get('provider') or dash)}[/] [{C_DIM}]({safe(config_pub.get('protocol') or 'openai')})[/]"),
+        (t("ai.kv.model", eff), f"[{C_ACCENT}]{safe(config_pub.get('model') or dash)}[/]"),
+        (t("ai.kv.base_url", eff), f"[path]{safe(config_pub.get('base_url') or dash)}[/]"),
         (t("ai.kv.api_key", eff), key_str),
         (t("ai.kv.params", eff), f"[{C_DIM}]{safe(params_str)}[/]"),
     ]
@@ -79,18 +87,19 @@ def print_ai_config(
         no_s = t("fmt.no", eff)
         p_rows = []
         active_id = str(config_pub.get("provider") or "").lower()
+        act_mark = g_active()
         for p in presets:
             pid = str(p.get("id") or "")
-            marker = f"[{C_OK}]●[/] " if pid == active_id else "  "
+            marker = f"[{C_OK}]{act_mark}[/] " if pid == active_id else "  "
             label = p.get("label_zh") if eff == "zh" and p.get("label_zh") else p.get("label", pid)
             req = f"[{C_WARN}]{safe(yes_s)}[/]" if p.get("requires_api_key") else f"[{C_OK}]{safe(no_s)}[/]"
             p_rows.append(
                 [
                     f"{marker}[{C_LABEL}]{safe(pid)}[/]",
                     safe(label),
-                    f"[{C_INFO}]{safe(p.get('default_model') or '—')}[/]",
+                    f"[{C_INFO}]{safe(p.get('default_model') or dash)}[/]",
                     req,
-                    f"[{C_DIM}]{safe(p.get('base_url') or '—')}[/]",
+                    f"[{C_DIM}]{safe(p.get('base_url') or dash)}[/]",
                 ]
             )
         render_table(
@@ -115,11 +124,12 @@ def print_ai_test_result(
 ) -> None:
     """Render AI connectivity test result card or actionable error."""
     eff = eff_lang(lang)
+    dash = g_dash()
     if result.get("ok"):
         rows = [
-            (t("ai.kv.status", eff), f"[{C_OK} bold]✓ {safe(t('ai.test.ok', eff))}[/]"),
-            (t("ai.kv.provider", eff), f"[{C_INFO}]{safe(result.get('provider') or '—')}[/]"),
-            (t("ai.kv.model", eff), f"[{C_ACCENT}]{safe(result.get('model') or '—')}[/]"),
+            (t("ai.kv.status", eff), f"[{C_OK} bold]{g_check()} {safe(t('ai.test.ok', eff))}[/]"),
+            (t("ai.kv.provider", eff), f"[{C_INFO}]{safe(result.get('provider') or dash)}[/]"),
+            (t("ai.kv.model", eff), f"[{C_ACCENT}]{safe(result.get('model') or dash)}[/]"),
             (t("ai.kv.latency", eff), f"{int(result.get('latency_ms') or 0)} ms"),
             (t("ai.kv.reply", eff), safe(result.get("reply_preview") or "")),
         ]
@@ -143,13 +153,15 @@ def print_ai_analysis(
 ) -> None:
     """Render AI reverse-engineering analysis metadata card and Rich Markdown panel."""
     eff = eff_lang(lang)
+    dot = g_dot()
+    dumb = is_dumb_term()
     usage = result_dict.get("usage") or {}
     usage_parts = [f"{k}={v}" for k, v in usage.items() if v is not None]
     rows: list[tuple[str, str]] = [
         (t("ai.kv.module", eff), f"[{C_INFO}]{safe(result_dict.get('module') or '')}[/]"),
         (
             t("ai.kv.provider", eff),
-            f"[{C_LABEL}]{safe(result_dict.get('provider') or '')}[/] · [{C_ACCENT}]{safe(result_dict.get('model') or '')}[/]",
+            f"[{C_LABEL}]{safe(result_dict.get('provider') or '')}[/] {dot} [{C_ACCENT}]{safe(result_dict.get('model') or '')}[/]",
         ),
         (t("ai.kv.latency", eff), f"{int(result_dict.get('latency_ms') or 0)} ms"),
     ]
@@ -172,7 +184,8 @@ def print_ai_analysis(
             Panel(
                 Markdown(md_body),
                 border_style=C_DIM,
-                box=box.ROUNDED,
+                box=box.ASCII if dumb else box.ROUNDED,
+                safe_box=dumb,
                 padding=(1, 2),
             )
         )
@@ -186,10 +199,12 @@ def print_workspace_list(
 ) -> None:
     """Render tabular list of persistent UNPACK Studio workspaces."""
     eff = eff_lang(lang)
+    dash = g_dash()
+    star = g_star()
     rows: list[list[str]] = []
     for ws in workspaces:
-        pin = f"[{C_WARN}]★[/] " if ws.get("pinned") else ""
-        tags = ", ".join(ws.get("tags") or []) or "—"
+        pin = f"[{C_WARN}]{star}[/] " if ws.get("pinned") else ""
+        tags = ", ".join(ws.get("tags") or []) or dash
         updated = str(ws.get("updated_at") or "")[:19].replace("T", " ")
         rows.append(
             [
@@ -229,7 +244,8 @@ def print_workspace_detail(
 ) -> None:
     """Render detailed review of a saved workspace: metadata, samples, runs, and AI analyses."""
     eff = eff_lang(lang)
-    tags = ", ".join(ws.get("tags") or []) or "—"
+    dash = g_dash()
+    tags = ", ".join(ws.get("tags") or []) or dash
     updated = str(ws.get("updated_at") or "")[:19].replace("T", " ")
     render_kv_card(
         console,
@@ -237,7 +253,7 @@ def print_workspace_detail(
         [
             (t("ws.kv.id", eff), f"[{C_INFO}]{safe(ws.get('id', ''))}[/]"),
             (t("ws.kv.name", eff), f"[{C_LABEL}]{safe(ws.get('name', ''))}[/]"),
-            (t("ws.kv.desc", eff), safe(ws.get("description") or "—")),
+            (t("ws.kv.desc", eff), safe(ws.get("description") or dash)),
             (t("ws.kv.tags", eff), f"[{C_DIM}]{safe(tags)}[/]"),
             (
                 t("ws.kv.counts", eff),
@@ -259,7 +275,7 @@ def print_workspace_detail(
         s_rows = []
         for s in samples[:30]:
             scan = s.get("scan_result") or {}
-            packer = scan.get("packer_name") or "—"
+            packer = scan.get("packer_name") or dash
             s_rows.append(
                 [
                     f"[{C_INFO}]{safe(s.get('sample_id', ''))}[/]",
@@ -292,7 +308,7 @@ def print_workspace_detail(
                 f"[{C_INFO}]{safe(r.get('id', ''))}[/]",
                 safe(r.get("stage") or r.get("name") or "pipeline"),
                 render_severity_badge("pass" if r.get("status") in ("completed", "done", "ok") else "fail" if r.get("status") == "failed" else "info"),
-                safe(r.get("summary") or r.get("error") or "—"),
+                safe(r.get("summary") or r.get("error") or dash),
             ]
             for r in runs[:20]
         ]
@@ -312,8 +328,8 @@ def print_workspace_detail(
         a_rows = [
             [
                 f"[{C_INFO}]{safe(a.get('module', ''))}[/]",
-                f"[{C_ACCENT}]{safe(a.get('model') or a.get('provider') or '—')}[/]",
-                safe(a.get("title") or a.get("summary") or "—"),
+                f"[{C_ACCENT}]{safe(a.get('model') or a.get('provider') or dash)}[/]",
+                safe(a.get("title") or a.get("summary") or dash),
                 f"[{C_DIM}]{safe(str(a.get('created_at') or '')[:19].replace('T', ' '))}[/]",
             ]
             for a in analyses[:20]

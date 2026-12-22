@@ -18,10 +18,25 @@ from unpack.cli.format.theme import (
     C_WARN,
     confidence_bar,
     eff_lang,
+    g_bullet,
+    g_dash,
+    is_dumb_term,
     render_severity_badge,
     safe,
+    spark_meter,
 )
 from unpack.i18n import t
+
+
+def _format_anti_frida_risk(level: str) -> str:
+    norm = (level or "").strip().lower()
+    if norm == "extreme":
+        return "[badge.critical] EXTREME [/]"
+    if norm == "high":
+        return "[badge.high]HIGH[/]"
+    if norm == "medium":
+        return "[badge.medium]MEDIUM[/]"
+    return f"[{C_OK}]{safe(norm or 'low')}[/]"
 
 
 def print_scan_result(
@@ -37,6 +52,21 @@ def print_scan_result(
     in English mode for backward compatibility with scripts and tests.
     """
     eff = eff_lang(lang)
+    sep = " - " if is_dumb_term() else " · "
+    raw_fw = (
+        getattr(result, "detected_frameworks", None)
+        or getattr(result, "framework", None)
+        or getattr(result, "detected_framework", None)
+    )
+    framework = ", ".join(str(x) for x in raw_fw) if isinstance(raw_fw, (list, tuple)) else raw_fw
+    raw_obfs = getattr(result, "native_obfuscators", None) or []
+    native_obf_str = (
+        f"[{C_DIM}]{sep}[/]".join(f"[{C_WARN}]{safe(x)}[/]" for x in raw_obfs)
+        if isinstance(raw_obfs, (list, tuple))
+        else (f"[{C_WARN}]{safe(raw_obfs)}[/]" if raw_obfs else "")
+    )
+    anti_frida = str(getattr(result, "anti_frida_risk", None) or "").strip().lower()
+
     if result.packer_name:
         level_val = getattr(result.protection_level, "value", str(result.protection_level))
         level_color = {
@@ -61,10 +91,20 @@ def print_scan_result(
         if getattr(result, "risk_score", None) is not None:
             r_score = int(result.risk_score)
             r_color = C_FAIL if r_score >= 60 else C_WARN if r_score >= 30 else C_OK
-            rows.append((t("fmt.risk_score", eff), f"[{r_color}]{r_score}/100[/]"))
+            meter = spark_meter(r_score / 100.0, width=10, invert=True)
+            rows.append((t("fmt.risk_score", eff), f"{meter}  [{r_color}]{r_score}/100[/]"))
+
+        if anti_frida:
+            rows.append((t("fmt.anti_frida", eff), _format_anti_frida_risk(anti_frida)))
+
+        if framework:
+            rows.append((t("fmt.framework", eff), f"[{C_INFO}]{safe(framework)}[/]"))
+
+        if native_obf_str:
+            rows.append((t("fmt.native_obf", eff), native_obf_str))
 
         if result.matched_signatures:
-            sigs = f" [{C_DIM}]·[/] ".join(
+            sigs = f"[{C_DIM}]{sep}[/]".join(
                 f"[{C_INFO}]{safe(s)}[/]" for s in result.matched_signatures
             )
             rows.append((t("fmt.signatures", eff), sigs))
@@ -91,23 +131,131 @@ def print_scan_result(
         rows = []
         if apk_path:
             rows.append((t("fmt.target", eff), f"[path]{safe(apk_path.name)}[/]"))
+        if framework:
+            rows.append((t("fmt.framework", eff), f"[{C_INFO}]{safe(framework)}[/]"))
+        if native_obf_str:
+            rows.append((t("fmt.native_obf", eff), native_obf_str))
+        if anti_frida and anti_frida not in ("low", "none"):
+            rows.append((t("fmt.anti_frida", eff), _format_anti_frida_risk(anti_frida)))
         status_txt = result.details or t("fmt.no_packer_default", eff)
-        if eff == "zh" and status_txt == "No known packer detected":
+        if eff == "zh" and status_txt in ("No known packer detected", "No known packer signatures found"):
             status_txt = t("fmt.no_packer_default", "zh")
         rows.append((t("fmt.status", eff), f"[{C_DIM}]{safe(status_txt)}[/]"))
         render_kv_card(console, t("fmt.no_packer", eff), rows, border_style=C_DIM, title_style=C_DIM)
 
 
+def print_batch_scan_summary(
+    console: Console,
+    summary: dict[str, Any],
+    *,
+    lang: str | None = None,
+) -> None:
+    """Render high-density Batch APK Triage Summary card and verdict table."""
+    eff = eff_lang(lang)
+    total = int(summary.get("total") or 0)
+    packed = int(summary.get("packed_count") or 0)
+    clean = int(summary.get("clean_count") or 0)
+    errors = int(summary.get("error_count") or 0)
+    top_packers = summary.get("top_packers") or {}
+    packed_ratio = (packed / total) if total else 0.0
+
+    rows: list[tuple[str, str]] = [
+        (t("fmt.batch.directory", eff), f"[path]{safe(summary.get('directory', ''))}[/]"),
+        (t("fmt.batch.total", eff), f"[{C_INFO}]{total:,}[/]"),
+        (
+            t("fmt.batch.packed", eff),
+            f"{spark_meter(packed_ratio, width=10, invert=True)}  [{C_WARN if packed else C_DIM}]{packed:,}[/] ({packed_ratio:.0%})",
+        ),
+        (t("fmt.batch.clean", eff), f"[{C_OK}]{clean:,}[/]"),
+    ]
+    if errors:
+        rows.append((t("fmt.batch.errors", eff), f"[{C_FAIL}]{errors:,}[/]"))
+    if top_packers:
+        dist_str = ", ".join(f"{safe(k)} ({v})" for k, v in list(top_packers.items())[:5])
+        rows.append((t("fmt.batch.top_packers", eff), f"[{C_ACCENT}]{dist_str}[/]"))
+
+    render_kv_card(
+        console,
+        t("fmt.title.batch_card", eff),
+        rows,
+        border_style=C_INFO,
+        title_style=f"bold {C_INFO}",
+    )
+
+    items = summary.get("results") or []
+    dash = g_dash()
+    if items:
+        t_rows: list[list[str]] = []
+        for item in items[:100]:
+            if item.get("error"):
+                t_rows.append(
+                    [
+                        f"[path]{safe(item.get('file', ''))}[/]",
+                        render_severity_badge("fail"),
+                        f"[{C_FAIL}]{safe(item['error'])[:60]}[/]",
+                        dash,
+                        dash,
+                        dash,
+                    ]
+                )
+                continue
+            pname = item.get("packer_name")
+            conf = float(item.get("confidence") or 0.0)
+            prot = str(item.get("protection_level") or "none")
+            rec_eng = str(item.get("recommended_engine") or "offline")
+            rec_flags = " ".join(item.get("recommended_flags") or [])
+            strat = f"{rec_eng} {rec_flags}".strip()
+            if pname:
+                verdict = f"[{C_WARN} bold]{safe(t('fmt.detected', eff))}[/]"
+                p_cell = f"[{C_ACCENT}]{safe(pname)}[/]"
+                conf_cell = f"{confidence_bar(conf, width=8)} {conf:.0%}"
+            else:
+                verdict = f"[{C_DIM}]{safe(t('fmt.no_packer', eff))}[/]"
+                p_cell = f"[{C_DIM}]{dash}[/]"
+                conf_cell = f"[{C_DIM}]{dash}[/]"
+            t_rows.append(
+                [
+                    f"[path]{safe(item.get('file', ''))}[/]",
+                    verdict,
+                    p_cell,
+                    safe(prot),
+                    conf_cell,
+                    f"[{C_INFO}]{safe(strat)}[/]",
+                ]
+            )
+        caption = (
+            t("fmt.showing_n_of", eff, shown=100, total=len(items))
+            if len(items) > 100
+            else None
+        )
+        render_table(
+            console,
+            [
+                (t("fmt.file", eff), {"min_width": 18}),
+                (t("fmt.col.verdict", eff), {"width": 11}),
+                (t("fmt.col.packer", eff), {}),
+                (t("fmt.col.protection", eff), {}),
+                (t("fmt.col.confidence", eff), {"width": 14}),
+                (t("fmt.col.strategy", eff), {}),
+            ],
+            t_rows,
+            title=t("fmt.title.batch_table", eff, count=len(items)),
+            caption=caption,
+        )
+
+
 def print_verbose(console: Console, result: Any, *, lang: str | None = None) -> None:
     """Render detailed scan breakdown: confidence weights, evidence, SOs, DEXs, candidates."""
     eff = eff_lang(lang)
+    dash = g_dash()
+    bullet = g_bullet()
     if result.score_breakdown:
         rows: list[list[str]] = []
         for b in result.score_breakdown:
             mx = float(b.get("max") or 0.0)
             sc = float(b.get("score") or 0.0)
             ratio = (sc / mx) if mx > 0 else 0.0
-            hit = f"[{C_OK}]HIT[/]" if b.get("matched") else f"[{C_DIM}]—[/]"
+            hit = f"[{C_OK}]HIT[/]" if b.get("matched") else f"[{C_DIM}]{dash}[/]"
             rows.append(
                 [
                     hit,
@@ -215,8 +363,18 @@ def print_verbose(console: Console, result: Any, *, lang: str | None = None) -> 
             title=t("fmt.title.dex_files", eff, count=len(result.all_dex_info)),
         )
 
+    native_obfs = getattr(result, "native_obfuscators", None) or []
+    if native_obfs:
+        obf_rows = [[f"[{C_WARN}]{bullet}[/]", f"[{C_WARN}]{safe(item)}[/]"] for item in native_obfs[:20]]
+        render_table(
+            console,
+            [("", {"width": 2}), (t("fmt.col.obfuscator", eff), {})],
+            obf_rows,
+            title=t("fmt.title.native_obf_verbose", eff, count=len(native_obfs)),
+        )
+
     if result.suspicious_assets:
-        asset_rows = [[f"[{C_WARN}]▸[/]", f"[{C_WARN}]{safe(a)}[/]"] for a in result.suspicious_assets[:20]]
+        asset_rows = [[f"[{C_WARN}]{bullet}[/]", f"[{C_WARN}]{safe(a)}[/]"] for a in result.suspicious_assets[:20]]
         render_table(
             console,
             [("", {"width": 2}), (t("fmt.col.asset_path", eff), {})],
@@ -261,11 +419,15 @@ def print_doctor_report(
 ) -> None:
     """Render environment & device diagnostics."""
     eff = eff_lang(lang)
+    dumb = is_dumb_term()
+    dash = "-" if dumb else "—"
+    sep = "-" if dumb else "·"
+    bullet = ">" if dumb else "▸"
     overall = str(report.get("overall_status") or "ok")
     render_header(
         console,
         t("fmt.title.doctor", eff),
-        subtitle=f"v{report.get('unpack_version', '?')} · Python {report.get('python_version', '?')}",
+        subtitle=f"v{report.get('unpack_version', '?')} {sep} Python {report.get('python_version', '?')}",
         meta=t("fmt.doctor.status_meta", eff, status=overall.upper()),
     )
 
@@ -280,7 +442,7 @@ def print_doctor_report(
                     render_severity_badge(st),
                     safe(chk.get("category", "")),
                     safe(chk.get("name", "")),
-                    safe(chk.get("version") or "—"),
+                    safe(chk.get("version") or dash),
                     safe(chk.get("summary") or chk.get("message") or ""),
                 ]
             )
@@ -302,7 +464,7 @@ def print_doctor_report(
         if hints:
             console.print(f"\n[{C_LABEL}]{safe(t('fmt.title.remediation', eff))}[/]")
             for h in hints:
-                console.print(f"  [{C_INFO}]▸[/] {safe(h)}")
+                console.print(f"  [{C_INFO}]{bullet}[/] {safe(h)}")
 
     devices = report.get("devices") or []
     if devices:
@@ -312,10 +474,10 @@ def print_doctor_report(
         dev_rows = [
             [
                 safe(d.get("serial", "")),
-                safe(d.get("model") or "—"),
-                safe(d.get("android_version") or d.get("api_level") or "—"),
+                safe(d.get("model") or dash),
+                safe(d.get("android_version") or d.get("api_level") or dash),
                 f"[{C_OK}]{safe(yes_str)}[/]" if d.get("rooted") or d.get("root") else f"[{C_DIM}]{safe(no_str)}[/]",
-                f"[{C_OK}]{safe(ready_str)}[/]" if (d.get("frida_server_running") or d.get("frida_server")) else f"[{C_DIM}]—[/]",
+                f"[{C_OK}]{safe(ready_str)}[/]" if (d.get("frida_server_running") or d.get("frida_server")) else f"[{C_DIM}]{dash}[/]",
             ]
             for d in devices
         ]

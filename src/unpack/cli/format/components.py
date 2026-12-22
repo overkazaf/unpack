@@ -19,6 +19,7 @@ from unpack.cli.format.theme import (
     C_INFO,
     C_LABEL,
     eff_lang,
+    is_dumb_term,
     safe,
 )
 from unpack.i18n import t
@@ -31,12 +32,18 @@ def render_header(
     meta: str | None = None,
 ) -> None:
     """Render a crisp, restrained section masthead."""
+    dumb = is_dumb_term()
+    sep = "-" if dumb else "·"
     left = f"[header]{safe(title)}[/]"
     if subtitle:
         left += f"  [{C_DIM}]{safe(subtitle)}[/]"
     if meta:
-        left += f"  [{C_DIM}]· {safe(meta)}[/]"
-    console.print(Rule(left, align="left", style=C_DIM))
+        left += f"  [{C_DIM}]{sep} {safe(meta)}[/]"
+    if dumb:
+        console.print(left)
+        console.print("-" * min(max(console.width, 40), 80))
+        return
+    console.print(Rule(left, align="left", style=C_DIM, characters="─"))
 
 
 def render_kv_card(
@@ -49,9 +56,11 @@ def render_kv_card(
     box_style: box.Box = box.ROUNDED,
 ) -> None:
     """Render an aligned key-value summary card."""
-    grid = Table.grid(padding=(0, 2))
+    dumb = is_dumb_term()
+    pad_x = 1 if console.width < 95 else 2
+    grid = Table.grid(padding=(0, pad_x))
     grid.add_column("key", style=C_LABEL, no_wrap=True)
-    grid.add_column("value")
+    grid.add_column("value", overflow="fold")
     for k, v in rows:
         grid.add_row(safe(k), v)
     console.print(
@@ -60,7 +69,8 @@ def render_kv_card(
             title=f"[{title_style}] {safe(title)} [/]",
             title_align="left",
             border_style=border_style,
-            box=box_style,
+            box=box.ASCII if dumb else box_style,
+            safe_box=dumb,
             padding=(0, 1),
         )
     )
@@ -75,27 +85,45 @@ def render_table(
     caption: str | None = None,
     box_style: box.Box = box.SIMPLE_HEAVY,
 ) -> None:
-    """Render a consistent minimal-grid table."""
+    """Render a consistent minimal-grid table responsive to narrow widths and TERM=dumb."""
+    dumb = is_dumb_term()
+    narrow = console.width < 95
     table = Table(
         title=f"[{C_LABEL}]{safe(title)}[/]" if title else None,
         title_justify="left",
         caption=f"[{C_DIM}]{safe(caption)}[/]" if caption else None,
         caption_justify="left",
-        box=box_style,
+        box=box.ASCII if dumb else box_style,
+        safe_box=dumb,
         header_style=C_LABEL,
         border_style=C_DIM,
         pad_edge=False,
+        collapse_padding=narrow,
+        padding=(0, 1),
     )
     for col_name, kwargs in columns:
-        table.add_column(col_name, **kwargs)
+        col_kwargs = dict(kwargs)
+        col_kwargs.setdefault("overflow", "fold")
+        table.add_column(col_name, **col_kwargs)
     for row in rows:
         table.add_row(*row)
     console.print(table)
 
 
+class _AsciiTree(Tree):
+    """Rich Tree subclass using pure 7-bit ASCII branch guides for ``TERM=dumb``."""
+
+    TREE_GUIDES = [Tree.ASCII_GUIDES] * len(Tree.TREE_GUIDES)
+
+
 def render_tree(console: Console, root_label: str, items: list[dict[str, Any]]) -> None:
     """Render a hierarchical Rich Tree from nested ``{label, children}`` dicts."""
-    tree = Tree(f"[header]{safe(root_label)}[/]", guide_style=C_DIM)
+    tree_cls = _AsciiTree if is_dumb_term() else Tree
+    tree = tree_cls(
+        f"[header]{safe(root_label)}[/]",
+        guide_style=C_DIM,
+        hide_root=False,
+    )
 
     def _add(branch: Tree, nodes: list[dict[str, Any]]) -> None:
         for node in nodes:
@@ -122,9 +150,12 @@ def render_pipeline_step(
 ) -> None:
     """Render a clean numbered pipeline phase header."""
     eff = eff_lang(lang)
+    bullet = ">" if is_dumb_term() else "▸"
     prefix = t("fmt.step_prefix", eff, step=step, total=total)
     suffix = f"  [{C_DIM}]{safe(detail)}[/]" if detail else ""
-    console.print(f"\n[{C_INFO}]▸[/] [{C_HEADER}]{safe(prefix)}[/]  [{C_LABEL}]{safe(label)}[/]{suffix}")
+    console.print(
+        f"\n[{C_INFO}]{bullet}[/] [{C_HEADER}]{safe(prefix)}[/]  [{C_LABEL}]{safe(label)}[/]{suffix}"
+    )
 
 
 def render_wizard_step(
@@ -138,9 +169,10 @@ def render_wizard_step(
 ) -> None:
     """Render a step header for the interactive onboarding wizard."""
     eff = eff_lang(lang)
+    sep = "-" if is_dumb_term() else "·"
     prefix = t("fmt.step_prefix", eff, step=step, total=total)
     console.print()
-    render_header(console, f"{prefix} · {title}", subtitle=subtitle)
+    render_header(console, f"{prefix} {sep} {title}", subtitle=subtitle)
 
 
 def render_error(
@@ -149,11 +181,14 @@ def render_error(
     detail: str | None = None,
     hint: str | None = None,
     *,
+    code: str | None = None,
     lang: str | None = None,
 ) -> None:
-    """Render an actionable commercial error callout."""
+    """Render an actionable commercial error diagnostic callout."""
     eff = eff_lang(lang)
-    lines = [f"[{C_FAIL}]✗ {safe(title)}[/]"]
+    mark = "[X]" if is_dumb_term() else "✗"
+    code_tag = f"  [{C_DIM}][{safe(code)}][/]" if code else ""
+    lines = [f"[{C_FAIL}]{mark} {safe(title)}[/]{code_tag}"]
     if detail:
         lines.append(f"  {safe(detail)}")
     if hint:
@@ -174,3 +209,4 @@ def render_next_steps(
     console.print(f"\n[{C_DIM}]{safe(t('fmt.next_steps', eff))}[/]")
     for cmd, desc in steps:
         console.print(f"  [{C_INFO}]$[/] [cmd]{safe(cmd)}[/]  [{C_DIM}]# {safe(desc)}[/]")
+
