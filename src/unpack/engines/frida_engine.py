@@ -22,84 +22,246 @@ log = get_logger(__name__)
 
 _FRIDA_DUMP_BODY = r"""
 // ════════════════════════════════════════════════
-// DEX dump engine
+// DEX & SO dump engine (Android 8–15 ART + APEX)
 // ════════════════════════════════════════════════
 
 var collected = {};
+var seenDexObjects = {};
 var dexIndex = 0;
 var soIndex = 0;
 var collectedSo = {};
 
-// Full 8-byte magic patterns
+var CHUNK_THRESHOLD = 4 * 1024 * 1024; // 4 MiB
+var CHUNK_SIZE = 2 * 1024 * 1024;      // 2 MiB
+var MAX_DEX_BYTES = 100 * 1024 * 1024;
+var MAX_SO_BYTES = 200 * 1024 * 1024;
+
+// Full 8-byte magic patterns (DEX 035–041 + CompactDEX 001)
 var dexMagicPatterns = [
     '64 65 78 0a 30 33 35 00',  // dex\n035\0
     '64 65 78 0a 30 33 37 00',  // dex\n037\0
     '64 65 78 0a 30 33 38 00',  // dex\n038\0
     '64 65 78 0a 30 33 39 00',  // dex\n039\0
+    '64 65 78 0a 30 34 30 00',  // dex\n040\0
     '64 65 78 0a 30 34 31 00',  // dex\n041\0
+    '63 64 65 78 30 30 31 00',  // cdex001\0
 ];
 
-function isDexMagic(ptr) {
+// Erased-magic signature at offset +0x24: header_size=0x70, endian_tag=0x12345678
+var ERASED_MAGIC_SIGNATURE = '70 00 00 00 78 56 34 12';
+var RESTORED_DEX_MAGIC = [0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0x00];
+
+function isSystemPath(p) {
+    if (!p) return false;
+    return p.indexOf('/system/') === 0 ||
+           p.indexOf('/apex/') === 0 ||
+           p.indexOf('/vendor/') === 0 ||
+           p.indexOf('/product/') === 0 ||
+           p.indexOf('/system_ext/') === 0 ||
+           p.indexOf('/odm/') === 0;
+}
+
+function isDexMagic(addr) {
     try {
-        var b = ptr.readByteArray(4);
+        var b = addr.readByteArray(4);
         if (!b) return false;
         var a = new Uint8Array(b);
-        return a[0] === 0x64 && a[1] === 0x65 && a[2] === 0x78 && a[3] === 0x0a;
+        return (a[0] === 0x64 && a[1] === 0x65 && a[2] === 0x78 && a[3] === 0x0a) ||
+               (a[0] === 0x63 && a[1] === 0x64 && a[2] === 0x65 && a[3] === 0x78);
     } catch (e) {}
     return false;
 }
 
-function validateDexHeader(addr) {
+function validateDexSectionsStrict(addr, fileSize) {
     try {
-        var fileSize = addr.add(32).readU32();
-        if (fileSize < 112 || fileSize > 100 * 1024 * 1024) return 0;
-        var headerSize = addr.add(36).readU32();
-        if (headerSize !== 0x70) return 0;
-        var endianTag = addr.add(40).readU32();
-        if (endianTag !== 0x12345678 && endianTag !== 0x78563412) return 0;
-        // Sanity: string_ids_off should be within file
-        var stringIdsOff = addr.add(60).readU32();
-        if (stringIdsOff > fileSize) return 0;
-        return fileSize;
+        var mapOff = addr.add(52).readU32();
+        if (mapOff !== 0 && (mapOff < 0x70 || mapOff >= fileSize)) return false;
+
+        // [countOffset, offOffset, itemBytes]
+        var specs = [
+            [56, 60, 4],   // string_ids
+            [64, 68, 4],   // type_ids
+            [72, 76, 12],  // proto_ids
+            [80, 84, 8],   // field_ids
+            [88, 92, 8],   // method_ids
+            [96, 100, 32]  // class_defs
+        ];
+        var nonEmpty = 0;
+        for (var i = 0; i < specs.length; i++) {
+            var count = addr.add(specs[i][0]).readU32();
+            var off = addr.add(specs[i][1]).readU32();
+            var itemSize = specs[i][2];
+            if (count === 0) {
+                if (off > fileSize) return false;
+            } else {
+                if (count > 2000000) return false;
+                if (off < 0x70 || (off & 3) !== 0 || off >= fileSize) return false;
+                if (off + count * itemSize > fileSize) return false;
+                nonEmpty++;
+            }
+        }
+        return nonEmpty > 0;
     } catch (e) {
-        return 0;
+        return false;
     }
 }
 
-function saveDex(base, size, tag) {
+function inspectDexHeader(addr, allowErasedMagic) {
+    try {
+        if (!addr || addr.isNull()) return null;
+        var b = addr.readByteArray(4);
+        if (!b) return null;
+        var a = new Uint8Array(b);
+        var hasDexMagic = (a[0] === 0x64 && a[1] === 0x65 && a[2] === 0x78 && a[3] === 0x0a);
+        var hasCdexMagic = (a[0] === 0x63 && a[1] === 0x64 && a[2] === 0x65 && a[3] === 0x78);
+
+        var fileSize = addr.add(32).readU32();
+        if (fileSize < 112 || fileSize > MAX_DEX_BYTES) return null;
+        var headerSize = addr.add(36).readU32();
+        var endianTag = addr.add(40).readU32();
+        if (endianTag !== 0x12345678 && endianTag !== 0x78563412) return null;
+
+        if (hasDexMagic) {
+            if (headerSize !== 0x70) return null;
+            var stringIdsOff = addr.add(60).readU32();
+            if (stringIdsOff > fileSize) return null;
+            return { base: addr, size: fileSize, kind: 'dex', erasedMagic: false };
+        }
+
+        if (hasCdexMagic) {
+            if (headerSize < 0x70 || headerSize > 0x100) return null;
+            return { base: addr, size: fileSize, kind: 'cdex', erasedMagic: false };
+        }
+
+        if (allowErasedMagic && headerSize === 0x70 && endianTag === 0x12345678) {
+            if (validateDexSectionsStrict(addr, fileSize)) {
+                return { base: addr, size: fileSize, kind: 'dex', erasedMagic: true };
+            }
+        }
+    } catch (e) {}
+    return null;
+}
+
+function validateDexHeader(addr) {
+    var info = inspectDexHeader(addr, true);
+    return info ? info.size : 0;
+}
+
+// Resolve either a direct DEX buffer pointer OR an art::DexFile C++ object pointer.
+// On Android 10–15, art::DexFile is polymorphic (`vptr` at +0, `begin_` at +pointerSize,
+// and on Android 13–15 container `data_begin_` at +3*pointerSize / +4*pointerSize).
+function resolveDexCandidate(candidate) {
+    if (!candidate || candidate.isNull()) return null;
+    var direct = inspectDexHeader(candidate, true);
+    if (direct) return direct;
+
+    var ps = Process.pointerSize;
+    var fieldOffsets = [ps, 0, ps * 3, ps * 4];
+    for (var i = 0; i < fieldOffsets.length; i++) {
+        try {
+            var ptrField = candidate.add(fieldOffsets[i]).readPointer();
+            if (!ptrField || ptrField.isNull()) continue;
+            var info = inspectDexHeader(ptrField, true);
+            if (info) return info;
+        } catch (e) {}
+    }
+    return null;
+}
+
+function patchMagicCopy(rawBuf, restoreMagic) {
+    if (!restoreMagic) return rawBuf;
+    var copy = new Uint8Array(rawBuf.byteLength);
+    copy.set(new Uint8Array(rawBuf));
+    for (var i = 0; i < RESTORED_DEX_MAGIC.length && i < copy.length; i++) {
+        copy[i] = RESTORED_DEX_MAGIC[i];
+    }
+    return copy.buffer;
+}
+
+function saveDex(base, size, tag, isErasedMagic) {
     var key = base.toString() + ':' + size;
-    if (collected[key]) return;
+    if (collected[key]) return false;
     collected[key] = true;
     try {
-        var buf = base.readByteArray(size);
         dexIndex++;
-        send({ type: 'dex', index: dexIndex, size: size, tag: tag }, buf);
+        var fullTag = isErasedMagic ? (tag + '_erased') : tag;
+        if (size <= CHUNK_THRESHOLD) {
+            var buf = base.readByteArray(size);
+            if (!buf) return false;
+            var outBuf = patchMagicCopy(buf, !!isErasedMagic);
+            send({
+                type: 'dex',
+                index: dexIndex,
+                size: size,
+                tag: fullTag,
+                erasedMagic: !!isErasedMagic
+            }, outBuf);
+        } else {
+            var totalChunks = Math.ceil(size / CHUNK_SIZE);
+            for (var c = 0; c < totalChunks; c++) {
+                var off = c * CHUNK_SIZE;
+                var chunkLen = Math.min(CHUNK_SIZE, size - off);
+                var slice = base.add(off).readByteArray(chunkLen);
+                if (!slice) {
+                    throw new Error('null chunk at offset ' + off);
+                }
+                var outSlice = (c === 0 && isErasedMagic)
+                    ? patchMagicCopy(slice, true)
+                    : slice;
+                send({
+                    type: 'dex_chunk',
+                    index: dexIndex,
+                    chunkIndex: c,
+                    totalChunks: totalChunks,
+                    totalSize: size,
+                    tag: fullTag,
+                    erasedMagic: !!isErasedMagic
+                }, outSlice);
+            }
+        }
+        return true;
     } catch (e) {
         send({ type: 'error', message: 'Failed to read DEX at ' + base + ': ' + e });
+        return false;
     }
 }
 
-// ── Strategy 1: Memory scan ──
+// ── Strategy 1: Memory scan (standard DEX + CDEX + erased-magic DEX) ──
 
 function scanMemory() {
     var found = 0;
     Process.enumerateRanges('r--').forEach(function (range) {
         if (range.size < 112) return;
-        // Skip system regions
-        if (range.file && range.file.path) {
-            var p = range.file.path;
-            if (p.indexOf('/system/') === 0 ||
-                p.indexOf('/apex/') === 0 ||
-                p.indexOf('/vendor/') === 0) return;
+        if (range.file && range.file.path && isSystemPath(range.file.path)) {
+            return;
         }
         for (var m = 0; m < dexMagicPatterns.length; m++) {
             try {
                 Memory.scan(range.base, range.size, dexMagicPatterns[m], {
-                    onMatch: function (addr, sz) {
-                        var fileSize = validateDexHeader(addr);
-                        if (fileSize > 0) {
-                            saveDex(addr, fileSize, 'memory_scan');
+                    onMatch: function (addr) {
+                        var info = inspectDexHeader(addr, false);
+                        if (info && saveDex(info.base, info.size, 'memory_scan', false)) {
                             found++;
+                        }
+                    },
+                    onError: function () {},
+                    onComplete: function () {}
+                });
+            } catch (e) {}
+        }
+
+        // Scan anonymous / app-private regions for zeroed/erased-magic DEX headers
+        if (!range.file || !range.file.path || range.file.path.indexOf('[anon:') === 0) {
+            try {
+                Memory.scan(range.base, range.size, ERASED_MAGIC_SIGNATURE, {
+                    onMatch: function (sigAddr) {
+                        if (sigAddr.compare(range.base.add(36)) < 0) return;
+                        var candidateBase = sigAddr.sub(36);
+                        var info = inspectDexHeader(candidateBase, true);
+                        if (info && info.erasedMagic) {
+                            if (saveDex(info.base, info.size, 'memory_scan', true)) {
+                                found++;
+                            }
                         }
                     },
                     onError: function () {},
@@ -111,38 +273,89 @@ function scanMemory() {
     return found;
 }
 
-// ── Strategy 2: Hook DexFile loading ──
+// ── Strategy 2: Hook DexFile loading across libdexfile.so (Android 10–15) & libart.so ──
+
+function enumerateArtModules() {
+    var mods = [];
+    var names = ['libdexfile.so', 'libart.so'];
+    for (var i = 0; i < names.length; i++) {
+        var m = Process.findModuleByName(names[i]);
+        if (m) mods.push(m);
+    }
+    return mods;
+}
+
+function isDexOpenSymbol(name) {
+    if (!name || name.indexOf('__cfi_') !== -1) return false;
+    if (name.indexOf('OpenCommon') !== -1 || name.indexOf('OpenMemory') !== -1) {
+        return true;
+    }
+    if ((name.indexOf('ArtDexFileLoader') !== -1 || name.indexOf('DexFileLoader') !== -1) &&
+        name.indexOf('Open') !== -1 &&
+        name.indexOf('OpenDexFilesFromOat') === -1) {
+        return true;
+    }
+    if (name.indexOf('DexFile') !== -1 &&
+        name.indexOf('Open') !== -1 &&
+        name.indexOf('OpenDex') === -1) {
+        return true;
+    }
+    return false;
+}
 
 function hookDexFileOpen() {
-    var libart = Process.findModuleByName('libart.so');
-    if (!libart) return;
+    var mods = enumerateArtModules();
+    if (mods.length === 0) return 0;
 
     var hooked = 0;
-    var symbols = libart.enumerateSymbols();
-    for (var i = 0; i < symbols.length; i++) {
-        var sym = symbols[i];
-        if (sym.name.indexOf('OpenCommon') !== -1 ||
-            sym.name.indexOf('OpenMemory') !== -1 ||
-            (sym.name.indexOf('DexFile') !== -1 &&
-             sym.name.indexOf('Open') !== -1 &&
-             sym.name.indexOf('OpenDex') === -1)) {
+    var hookedAddrs = {};
+
+    for (var m = 0; m < mods.length; m++) {
+        var symbols;
+        try {
+            symbols = mods[m].enumerateSymbols();
+        } catch (e) {
+            continue;
+        }
+        for (var i = 0; i < symbols.length; i++) {
+            var sym = symbols[i];
+            if (!sym.address || sym.address.isNull()) continue;
+            if (sym.type && sym.type !== 'function') continue;
+            if (!isDexOpenSymbol(sym.name)) continue;
+
+            var addrKey = sym.address.toString();
+            if (hookedAddrs[addrKey]) continue;
+
             try {
                 (function (symName) {
                     Interceptor.attach(sym.address, {
                         onEnter: function (args) {
-                            for (var a = 0; a < 5; a++) {
+                            this._candidates = [];
+                            for (var a = 0; a < 6; a++) {
                                 try {
-                                    if (isDexMagic(args[a])) {
-                                        var fileSize = validateDexHeader(args[a]);
-                                        if (fileSize > 0) {
-                                            saveDex(args[a], fileSize, 'dexfile_open:' + symName);
-                                        }
+                                    var argVal = args[a];
+                                    if (!argVal || argVal.isNull()) continue;
+                                    this._candidates.push(argVal);
+                                    var info = inspectDexHeader(argVal, true);
+                                    if (info) {
+                                        saveDex(info.base, info.size, 'dexfile_open:' + symName, info.erasedMagic);
                                         break;
                                     }
                                 } catch (e) {}
                             }
+                        },
+                        onLeave: function (retval) {
+                            try {
+                                if (retval && !retval.isNull()) {
+                                    var retInfo = resolveDexCandidate(retval);
+                                    if (retInfo) {
+                                        saveDex(retInfo.base, retInfo.size, 'dexfile_ret:' + symName, retInfo.erasedMagic);
+                                    }
+                                }
+                            } catch (e) {}
                         }
                     });
+                    hookedAddrs[addrKey] = true;
                     hooked++;
                 })(sym.name);
             } catch (e) {}
@@ -151,88 +364,150 @@ function hookDexFileOpen() {
     return hooked;
 }
 
-// ── Strategy 5: ClassLinker::DefineClass hook (FART-style) ──
+// ── Strategy 5: ClassLinker::DefineClass & ClassLinker::LoadMethod hooks (Android 8–15) ──
 
 function hookClassLinkerDefineClass() {
     var libart = Process.findModuleByName('libart.so');
     if (!libart) return 0;
 
     var hooked = 0;
-    var symbols = libart.enumerateSymbols();
+    var hookedDefine = false;
+    var hookedLoadMethod = false;
+    var symbols;
+    try {
+        symbols = libart.enumerateSymbols();
+    } catch (e) {
+        return 0;
+    }
+
     for (var i = 0; i < symbols.length; i++) {
         var sym = symbols[i];
-        if (sym.name.indexOf('DefineClass') !== -1 &&
-            sym.name.indexOf('ClassLinker') !== -1 &&
-            sym.name.indexOf('__cfi_') === -1) {
-            try {
-                (function(symName) {
-                    Interceptor.attach(sym.address, {
-                        onEnter: function(args) {
-                            // ClassLinker::DefineClass has DexFile as one of its args.
-                            // The DexFile object's begin_ field points to the DEX data.
-                            // Try multiple arg positions to find it.
-                            for (var a = 0; a < 8; a++) {
-                                try {
-                                    var candidate = args[a];
-                                    if (candidate.isNull()) continue;
-                                    // Try direct: arg might be DEX base pointer
-                                    if (isDexMagic(candidate)) {
-                                        var fileSize = validateDexHeader(candidate);
-                                        if (fileSize > 0) {
-                                            saveDex(candidate, fileSize, 'define_class:' + symName);
-                                        }
-                                        break;
-                                    }
-                                    // Try indirect: arg might be DexFile*, with begin_ as first field
-                                    var beginPtr = candidate.readPointer();
-                                    if (!beginPtr.isNull() && isDexMagic(beginPtr)) {
-                                        var fileSize = validateDexHeader(beginPtr);
-                                        if (fileSize > 0) {
-                                            saveDex(beginPtr, fileSize, 'define_class:' + symName);
-                                        }
-                                        break;
-                                    }
-                                } catch (e) {}
-                            }
+        if (!sym.address || sym.address.isNull() || sym.name.indexOf('__cfi_') !== -1) continue;
+        if (sym.type && sym.type !== 'function') continue;
+        if (sym.name.indexOf('ClassLinker') === -1) continue;
+
+        var isDefine = !hookedDefine && sym.name.indexOf('DefineClass') !== -1;
+        var isLoadMethod = !hookedLoadMethod && sym.name.indexOf('LoadMethod') !== -1;
+        if (!isDefine && !isLoadMethod) continue;
+
+        try {
+            (function (symName, tagPrefix, fastDedup) {
+                Interceptor.attach(sym.address, {
+                    onEnter: function (args) {
+                        for (var a = 0; a < 8; a++) {
+                            try {
+                                var candidate = args[a];
+                                if (!candidate || candidate.isNull()) continue;
+                                var cKey = candidate.toString();
+                                if (fastDedup && seenDexObjects[cKey]) break;
+                                var info = resolveDexCandidate(candidate);
+                                if (info) {
+                                    seenDexObjects[cKey] = true;
+                                    saveDex(info.base, info.size, tagPrefix + ':' + symName, info.erasedMagic);
+                                    break;
+                                }
+                            } catch (e) {}
                         }
-                    });
-                    hooked++;
-                })(sym.name);
-            } catch (e) {}
-            break;  // Only hook the first match to avoid duplicate captures
-        }
+                    }
+                });
+                hooked++;
+                if (isDefine) hookedDefine = true;
+                if (isLoadMethod) hookedLoadMethod = true;
+            })(sym.name, isDefine ? 'define_class' : 'load_method', isLoadMethod);
+        } catch (e) {}
+
+        if (hookedDefine && hookedLoadMethod) break;
     }
     return hooked;
 }
 
-// ── Strategy 3: ClassLoader enumeration ──
+// ── Strategy 3: ClassLoader enumeration & InMemoryDexClassLoader hook ──
+
+var inMemoryHooked = false;
+
+function hookInMemoryDexClassLoader() {
+    if (inMemoryHooked) return;
+    try {
+        if (typeof Java === 'undefined' || !Java.available) return;
+        Java.perform(function () {
+            try {
+                var IMDCL = Java.use('dalvik.system.InMemoryDexClassLoader');
+                var overloads = IMDCL.$init.overloads;
+                for (var i = 0; i < overloads.length; i++) {
+                    (function (ov) {
+                        ov.implementation = function () {
+                            try {
+                                var firstArg = arguments[0];
+                                var buffers = [];
+                                if (firstArg && firstArg.$className === 'java.nio.ByteBuffer') {
+                                    buffers.push(firstArg);
+                                } else if (firstArg && typeof firstArg.length === 'number') {
+                                    for (var b = 0; b < firstArg.length; b++) {
+                                        if (firstArg[b]) buffers.push(firstArg[b]);
+                                    }
+                                }
+                                for (var k = 0; k < buffers.length; k++) {
+                                    try {
+                                        var bb = buffers[k].duplicate();
+                                        var rem = bb.remaining();
+                                        if (rem >= 112 && rem <= CHUNK_THRESHOLD) {
+                                            var rawArr = Java.use('[B').$new(rem);
+                                            bb.get(rawArr);
+                                            var u8 = new Uint8Array(rem);
+                                            for (var idx = 0; idx < rem; idx++) {
+                                                u8[idx] = rawArr[idx] & 0xff;
+                                            }
+                                            dexIndex++;
+                                            send({
+                                                type: 'dex',
+                                                index: dexIndex,
+                                                size: rem,
+                                                tag: 'in_memory_classloader',
+                                                erasedMagic: false
+                                            }, u8.buffer);
+                                        }
+                                    } catch (e) {}
+                                }
+                            } catch (e) {}
+                            return ov.apply(this, arguments);
+                        };
+                    })(overloads[i]);
+                }
+                inMemoryHooked = true;
+            } catch (e) {}
+        });
+    } catch (e) {}
+}
 
 function dumpClassLoaders() {
     var found = 0;
     try {
+        if (typeof Java === 'undefined' || !Java.available) return 0;
         Java.perform(function () {
+            hookInMemoryDexClassLoader();
+
             Java.enumerateClassLoaders({
                 onMatch: function (loader) {
                     try {
                         var pathList = loader.pathList;
-                        if (!pathList) return;
-                        var value = pathList.value;
-                        var dexElements = value.dexElements.value;
+                        if (!pathList || !pathList.value) return;
+                        var dexElements = pathList.value.dexElements.value;
                         for (var i = 0; i < dexElements.length; i++) {
                             var element = dexElements[i];
-                            var dexFile = element.dexFile.value;
+                            var dexFile = element.dexFile ? element.dexFile.value : null;
                             if (!dexFile) continue;
-                            var cookie = dexFile.mCookie.value;
+                            var cookie = dexFile.mCookie ? dexFile.mCookie.value : null;
                             if (!cookie) continue;
                             var arr = Java.array('long', cookie);
                             for (var j = 0; j < arr.length; j++) {
-                                var addr = ptr(arr[j]);
-                                if (isDexMagic(addr)) {
-                                    var fileSize = validateDexHeader(addr);
-                                    if (fileSize > 0) {
-                                        saveDex(addr, fileSize, 'classloader');
-                                        found++;
-                                    }
+                                var rawVal = arr[j];
+                                if (!rawVal) continue;
+                                var addr = ptr(rawVal.toString());
+                                if (addr.isNull()) continue;
+                                // mCookie[0] is OatFile* (or 0), mCookie[1..n] are art::DexFile*
+                                var info = resolveDexCandidate(addr);
+                                if (info && saveDex(info.base, info.size, 'classloader', info.erasedMagic)) {
+                                    found++;
                                 }
                             }
                         }
@@ -241,7 +516,7 @@ function dumpClassLoaders() {
                 onComplete: function () {}
             });
 
-            // Also try: Java-level hideFridaClasses (deferred from antiDetect)
+            // Deferred Java-level hideFridaClasses
             if (antiDetect.enabled) {
                 try {
                     var CL = Java.use('java.lang.ClassLoader');
@@ -260,7 +535,7 @@ function dumpClassLoaders() {
     return found;
 }
 
-// ── Strategy 4: SO dump via dlopen hook ──
+// ── Strategy 4: SO dump via dlopen / android_dlopen_ext hook (chunked) ──
 
 function hookDlopen() {
     var targets = ['dlopen', 'android_dlopen_ext'];
@@ -275,14 +550,14 @@ function hookDlopen() {
             onLeave: function (retval) {
                 if (!this._soPath || retval.isNull()) return;
                 var p = this._soPath;
-                if (p.indexOf('/system/') === 0 ||
-                    p.indexOf('/apex/') === 0 ||
-                    p.indexOf('/vendor/') === 0 ||
+                if (isSystemPath(p) ||
                     p.indexOf('libc.so') !== -1 ||
                     p.indexOf('libc++') !== -1 ||
                     p.indexOf('libm.so') !== -1 ||
                     p.indexOf('libdl.so') !== -1 ||
                     p.indexOf('liblog.so') !== -1 ||
+                    p.indexOf('libart.so') !== -1 ||
+                    p.indexOf('libdexfile.so') !== -1 ||
                     p.indexOf('libandroid') !== -1) return;
                 if (collectedSo[p]) return;
                 collectedSo[p] = true;
@@ -290,10 +565,30 @@ function hookDlopen() {
                     var mod = Process.findModuleByName(p.split('/').pop());
                     if (!mod) return;
                     var size = mod.size;
-                    if (size < 64 || size > 200 * 1024 * 1024) return;
-                    var buf = mod.base.readByteArray(size);
+                    if (size < 64 || size > MAX_SO_BYTES) return;
                     soIndex++;
-                    send({ type: 'so', index: soIndex, size: size, name: mod.name, path: p }, buf);
+                    if (size <= CHUNK_THRESHOLD) {
+                        var buf = mod.base.readByteArray(size);
+                        if (!buf) return;
+                        send({ type: 'so', index: soIndex, size: size, name: mod.name, path: p }, buf);
+                    } else {
+                        var totalChunks = Math.ceil(size / CHUNK_SIZE);
+                        for (var c = 0; c < totalChunks; c++) {
+                            var off = c * CHUNK_SIZE;
+                            var chunkLen = Math.min(CHUNK_SIZE, size - off);
+                            var slice = mod.base.add(off).readByteArray(chunkLen);
+                            if (!slice) break;
+                            send({
+                                type: 'so_chunk',
+                                index: soIndex,
+                                chunkIndex: c,
+                                totalChunks: totalChunks,
+                                totalSize: size,
+                                name: mod.name,
+                                path: p
+                            }, slice);
+                        }
+                    }
                 } catch (e) {}
             }
         });
@@ -312,7 +607,7 @@ function hookDlopen() {
 var WAIT_SECONDS = UNPACK_WAIT_PLACEHOLDER;
 var scanRound = 0;
 
-// Arm all hooks right now (process is still suspended)
+// Arm all native hooks right now (process is still suspended)
 send({ type: 'status', message: 'Arming hooks (process still paused)...' });
 var hookedSymbols = hookDexFileOpen();
 var classLinkerHooks = hookClassLinkerDefineClass();
@@ -328,6 +623,9 @@ send({
 // Polling loop: runs after the process is resumed
 function pollScan() {
     scanRound++;
+    if (scanRound === 1) {
+        hookInMemoryDexClassLoader();
+    }
     var found = scanMemory();
     send({ type: 'status', message: 'Scan round ' + scanRound + ': ' + found + ' new DEX (total ' + dexIndex + ')' });
 
@@ -391,6 +689,7 @@ class FridaEngine(BaseEngine):
             frida = self._frida
             if frida is None:
                 import frida as _frida
+
                 frida = _frida
 
             if device_serial:
@@ -412,20 +711,39 @@ class FridaEngine(BaseEngine):
             output_dir.mkdir(parents=True, exist_ok=True)
             dex_files: list[Path] = []
             so_files: list[Path] = []
+            pending_dex_chunks: dict[int, tuple[Path, int]] = {}
+            pending_so_chunks: dict[int, tuple[Path, int]] = {}
             process_alive = True
 
             def on_message(message, data):
                 nonlocal process_alive
                 if message["type"] == "send":
                     payload = message["payload"]
-                    if payload.get("type") == "dex" and data:
+                    mtype = payload.get("type")
+                    if mtype == "dex" and data:
                         idx = int(payload.get("index", len(dex_files) + 1))
                         raw_tag = str(payload.get("tag", "unknown"))
                         safe_tag = sanitize_filename(raw_tag, fallback="unknown", max_length=64)
                         out = output_dir / f"classes_{idx:03d}_{safe_tag}.dex"
                         out.write_bytes(data)
                         dex_files.append(out)
-                    elif payload.get("type") == "so" and data:
+                    elif mtype == "dex_chunk" and data:
+                        idx = int(payload.get("index", len(dex_files) + 1))
+                        chunk_idx = int(payload.get("chunkIndex", 0))
+                        total_chunks = max(1, int(payload.get("totalChunks", 1)))
+                        raw_tag = str(payload.get("tag", "unknown"))
+                        safe_tag = sanitize_filename(raw_tag, fallback="unknown", max_length=64)
+                        out = output_dir / f"classes_{idx:03d}_{safe_tag}.dex"
+                        mode = "wb" if chunk_idx == 0 else "ab"
+                        with out.open(mode) as fh:
+                            fh.write(data)
+                        received = chunk_idx + 1
+                        pending_dex_chunks[idx] = (out, received)
+                        if received >= total_chunks:
+                            pending_dex_chunks.pop(idx, None)
+                            if out not in dex_files:
+                                dex_files.append(out)
+                    elif mtype == "so" and data:
                         so_dir = output_dir / "so"
                         so_dir.mkdir(parents=True, exist_ok=True)
                         idx = int(payload.get("index", len(so_files) + 1))
@@ -434,6 +752,24 @@ class FridaEngine(BaseEngine):
                         out = so_dir / safe_name
                         out.write_bytes(data)
                         so_files.append(out)
+                    elif mtype == "so_chunk" and data:
+                        so_dir = output_dir / "so"
+                        so_dir.mkdir(parents=True, exist_ok=True)
+                        idx = int(payload.get("index", len(so_files) + 1))
+                        chunk_idx = int(payload.get("chunkIndex", 0))
+                        total_chunks = max(1, int(payload.get("totalChunks", 1)))
+                        raw_name = str(payload.get("name", f"lib_{idx:03d}.so"))
+                        safe_name = sanitize_filename(raw_name, fallback=f"lib_{idx:03d}.so")
+                        out = so_dir / safe_name
+                        mode = "wb" if chunk_idx == 0 else "ab"
+                        with out.open(mode) as fh:
+                            fh.write(data)
+                        received = chunk_idx + 1
+                        pending_so_chunks[idx] = (out, received)
+                        if received >= total_chunks:
+                            pending_so_chunks.pop(idx, None)
+                            if out not in so_files:
+                                so_files.append(out)
                 elif message["type"] == "error":
                     process_alive = False
                     log.debug("Frida script error message: %s", message.get("description", ""))
@@ -467,6 +803,12 @@ class FridaEngine(BaseEngine):
                     process_alive = False
             else:
                 time.sleep(self._wait_seconds + 2)
+
+            # Remove any incomplete partial chunk files if target died mid-stream
+            for partial_path, _ in pending_dex_chunks.values():
+                partial_path.unlink(missing_ok=True)
+            for partial_path, _ in pending_so_chunks.values():
+                partial_path.unlink(missing_ok=True)
 
             result.diagnostics = list(guard_handle.diagnostics)
             result.diagnostics_file = guard_handle.write_diagnostics(output_dir)

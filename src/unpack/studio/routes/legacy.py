@@ -16,7 +16,7 @@ from unpack.studio.schemas import (
     validate_engine,
     validate_start_from,
 )
-from unpack.studio.security import safe_filename
+from unpack.studio.security import is_valid_apk_zip, safe_filename
 from unpack.studio.services.analysis import run_doctor_rich
 from unpack.studio.services.pipeline import launch_legacy_pipeline_job
 
@@ -64,6 +64,8 @@ def api_scan():
         tmp_path = Path(tmp.name)
 
     try:
+        if not is_valid_apk_zip(tmp_path):
+            return api_error(f"'{safe}' is not a valid APK archive", "INVALID_FILE", 400)
         from unpack.core.scanner import PackerScanner
 
         result = PackerScanner().scan(tmp_path, verbose=True)

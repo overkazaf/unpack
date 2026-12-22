@@ -20,8 +20,10 @@ from unpack.cli.format.components import (
     render_wizard_step,
 )
 from unpack.cli.format.dex import (
+    print_disasm_result,
     print_inspect_apk,
     print_inspect_dex,
+    print_ioc_summary,
     print_repair_summary,
     print_report,
     print_verify_result,
@@ -31,6 +33,7 @@ from unpack.cli.format.dex import (
 )
 from unpack.cli.format.pipeline import render_pipeline_blueprint
 from unpack.cli.format.scan import (
+    print_batch_scan_summary,
     print_doctor_report,
     print_scan_result,
     print_verbose,
@@ -48,8 +51,17 @@ from unpack.cli.format.theme import (
     confidence_bar,
     create_console,
     format_bytes,
+    g_active,
+    g_bullet,
+    g_check,
+    g_dash,
+    g_dot,
+    g_info,
+    is_dumb_term,
+    render_health_badge,
     render_severity_badge,
     safe,
+    spark_meter,
 )
 
 __all__ = [
@@ -65,12 +77,22 @@ __all__ = [
     "confidence_bar",
     "create_console",
     "format_bytes",
+    "g_active",
+    "g_bullet",
+    "g_check",
+    "g_dash",
+    "g_dot",
+    "g_info",
+    "is_dumb_term",
     "print_ai_analysis",
     "print_ai_config",
     "print_ai_test_result",
+    "print_batch_scan_summary",
+    "print_disasm_result",
     "print_doctor_report",
     "print_inspect_apk",
     "print_inspect_dex",
+    "print_ioc_summary",
     "print_repair_summary",
     "print_report",
     "print_scan_result",
@@ -83,6 +105,7 @@ __all__ = [
     "print_xref_summary",
     "render_error",
     "render_header",
+    "render_health_badge",
     "render_kv_card",
     "render_next_steps",
     "render_pipeline_blueprint",
@@ -92,4 +115,6 @@ __all__ = [
     "render_tree",
     "render_wizard_step",
     "safe",
+    "spark_meter",
 ]
+

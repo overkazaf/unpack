@@ -206,6 +206,6 @@ class TestNativeAnalyzerBuiltinElf:
             zf.writestr("lib/armeabi-v7a/libbar.so", b"not_elf")
         libs = NativeAnalyzer().analyze_apk(apk)
         assert len(libs) == 2
-        by_abi = {l.abi: l for l in libs}
+        by_abi = {lib.abi: lib for lib in libs}
         assert by_abi["arm64-v8a"].is_elf is True
         assert by_abi["armeabi-v7a"].is_elf is False

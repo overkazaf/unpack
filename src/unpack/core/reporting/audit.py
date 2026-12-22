@@ -426,10 +426,35 @@ def build_audit_report(
                 str(anomaly),
             )
 
+    if isinstance(scan_d, dict) and scan_d.get("native_obfuscators"):
+        nat_obfs = [str(x) for x in (scan_d.get("native_obfuscators") or []) if x]
+        if nat_obfs:
+            add_finding(
+                "UNPACK-PACKER-005",
+                f"Native binary obfuscation / packing detected ({len(nat_obfs)} indicator(s))",
+                "medium",
+                "packer",
+                (
+                    "Native ELF shared libraries exhibit compiler-level control-flow obfuscation, "
+                    "UPX compression, or dynamic JNI-VMP registration bridges."
+                ),
+                evidence=nat_obfs[:10],
+                remediation=(
+                    "Inspect flagged native libraries with `unpack inspect <apk>` and reverse "
+                    "`JNI_OnLoad` / `.init_array` routines in IDA Pro or Ghidra."
+                ),
+            )
+
+    has_quality_nop = isinstance(quality_d, dict) and int(quality_d.get("nop_methods") or 0) > 0
+
     # 2. APK inspection findings (import core findings + synthesize missing fallback checks)
     if isinstance(inspect_d, dict):
         for raw_f in inspect_d.get("findings") or []:
             if not isinstance(raw_f, dict):
+                continue
+            raw_rule_id = str(raw_f.get("rule_id") or "UNPACK-APK-000")
+            if raw_rule_id == "APK-DEX-001" and has_quality_nop:
+                # Superseded by richer per-DEX UNPACK-DEX-001 finding from QualityReport
                 continue
             ev_raw = raw_f.get("evidence")
             if isinstance(ev_raw, list):
@@ -439,7 +464,7 @@ def build_audit_report(
             else:
                 ev_list = []
             add_finding(
-                str(raw_f.get("rule_id") or "UNPACK-APK-000"),
+                raw_rule_id,
                 str(raw_f.get("title") or "APK Security Finding"),
                 str(raw_f.get("severity") or "info"),
                 str(raw_f.get("category") or "apk_security"),

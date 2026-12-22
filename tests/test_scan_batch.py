@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import json
 import zipfile
-from pathlib import Path
 
 from typer.testing import CliRunner
 
 from unpack.cli import (
-    app,
-    EXIT_NO_DEVICE,
     EXIT_NOT_FOUND,
+    app,
 )
 
 runner = CliRunner()

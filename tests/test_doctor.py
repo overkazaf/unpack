@@ -4,7 +4,6 @@ import subprocess
 from unittest.mock import patch
 
 from unpack.core.doctor import DeviceInfo, DoctorReport, run_doctor
-from unpack.utils.adb import list_devices
 from unpack.core.errors import (
     ApkValidationError,
     DependencyError,
@@ -14,6 +13,7 @@ from unpack.core.errors import (
     ErrorCode,
     UnpackError,
 )
+from unpack.utils.adb import list_devices
 
 
 class TestDoctorReport:

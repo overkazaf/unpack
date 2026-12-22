@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from unpack.core.reporter import Reporter, QualityReport
+from unpack.core.reporter import Reporter
 
 
 @pytest.fixture

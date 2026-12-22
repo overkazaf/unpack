@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import struct
 import zlib
@@ -7,19 +8,38 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 
 DEX_MAGIC_035 = b"dex\n035\x00"
+DEX_MAGIC_036 = b"dex\n036\x00"
 DEX_MAGIC_037 = b"dex\n037\x00"
 DEX_MAGIC_038 = b"dex\n038\x00"
 DEX_MAGIC_039 = b"dex\n039\x00"
+DEX_MAGIC_040 = b"dex\n040\x00"
 DEX_MAGIC_041 = b"dex\n041\x00"
-VALID_MAGICS = {DEX_MAGIC_035, DEX_MAGIC_037, DEX_MAGIC_038, DEX_MAGIC_039, DEX_MAGIC_041}
+VALID_MAGICS = {
+    DEX_MAGIC_035,
+    DEX_MAGIC_036,
+    DEX_MAGIC_037,
+    DEX_MAGIC_038,
+    DEX_MAGIC_039,
+    DEX_MAGIC_040,
+    DEX_MAGIC_041,
+}
 
 CDEX_MAGIC = b"cdex001\x00"
-CDEX_MAGICS = {CDEX_MAGIC}
+CDEX_MAGIC_002 = b"cdex002\x00"
+CDEX_MAGICS = {CDEX_MAGIC, CDEX_MAGIC_002}
+
+ZEROED_MAGIC = b"\x00" * 8
 
 ENDIAN_CONSTANT = 0x12345678
 REVERSE_ENDIAN_CONSTANT = 0x78563412
 
 HEADER_SIZE = 0x70
+HEADER_SIZE_V41 = 0x78
+VALID_HEADER_SIZES = (HEADER_SIZE, HEADER_SIZE_V41)
+
+# Reasonable upper bounds for variable-length tables inside single items.
+_MAX_TYPE_LIST_ENTRIES = 4096
+_MAX_STRING_SCAN_BYTES = 4 * 1024 * 1024
 
 
 def is_cdex(data: bytes) -> bool:
@@ -29,38 +49,82 @@ def is_cdex(data: bytes) -> bool:
     return data[:4] == b"cdex"
 
 
+def has_valid_dex_header_markers(data: bytes | bytearray) -> tuple[bool, str, int]:
+    """Check whether bytes at offsets 36..44 carry valid DEX header_size & endian_tag.
+
+    Returns ``(is_valid, struct_endian_fmt, header_size)``. Used to distinguish
+    memory-dumped DEX files whose 8-byte magic was zeroed/tampered by a packer
+    from unrelated non-DEX blobs (ELF, ZIP, PNG, arbitrary binary data).
+    """
+    if len(data) < HEADER_SIZE:
+        return False, "<", 0
+    endian_tag = struct.unpack_from("<I", data, 40)[0]
+    if endian_tag == ENDIAN_CONSTANT:
+        hsize = struct.unpack_from("<I", data, 36)[0]
+        if hsize in VALID_HEADER_SIZES:
+            return True, "<", hsize
+    elif endian_tag == REVERSE_ENDIAN_CONSTANT:
+        hsize = struct.unpack_from(">I", data, 36)[0]
+        if hsize in VALID_HEADER_SIZES:
+            return True, ">", hsize
+    return False, "<", 0
+
+
 def _uleb128(data: bytes, off: int) -> tuple[int, int]:
+    """Decode an unsigned 32-bit LEB128 integer at ``off`` (max 5 bytes)."""
+    n = len(data)
+    if off < 0 or off >= n:
+        raise IndexError("truncated uleb128")
     result = 0
     shift = 0
-    n = len(data)
-    for _ in range(5):
+    for i in range(5):
         if off >= n:
             raise IndexError("truncated uleb128")
         b = data[off]
         off += 1
+        if i == 4:
+            if (b & 0x80) != 0:
+                raise ValueError("malformed uleb128: exceeds 5-byte DEX bound")
+            if (b & 0xF0) != 0:
+                raise ValueError("malformed uleb128: 32-bit unsigned overflow")
         result |= (b & 0x7F) << shift
         if (b & 0x80) == 0:
-            break
+            return result, off
         shift += 7
-    return result, off
+    raise ValueError("malformed uleb128: exceeds 5-byte DEX bound")
 
 
 def _sleb128(data: bytes, off: int) -> tuple[int, int]:
+    """Decode a signed 32-bit LEB128 integer at ``off`` (max 5 bytes)."""
+    n = len(data)
+    if off < 0 or off >= n:
+        raise IndexError("truncated sleb128")
     result = 0
     shift = 0
-    n = len(data)
-    for _ in range(5):
+    for i in range(5):
         if off >= n:
             raise IndexError("truncated sleb128")
         b = data[off]
         off += 1
+        if i == 4:
+            if (b & 0x80) != 0:
+                raise ValueError("malformed sleb128: exceeds 5-byte DEX bound")
+            # Bits 4..6 on the 5th byte must sign-extend bit 3 (int32 bit 31).
+            if (b & 0x78) not in (0x00, 0x78):
+                raise ValueError("malformed sleb128: 32-bit signed overflow")
+            result |= (b & 0x0F) << 28
+            result &= 0xFFFFFFFF
+            if result & 0x80000000:
+                result -= 0x100000000
+            return result, off
+
         result |= (b & 0x7F) << shift
         shift += 7
         if (b & 0x80) == 0:
-            if shift < 32 and (b & 0x40):
+            if b & 0x40:
                 result |= -(1 << shift)
-            break
-    return result, off
+            return result, off
+    raise ValueError("malformed sleb128: exceeds 5-byte DEX bound")
 
 
 _ACCESS_FLAGS_COMMON: tuple[tuple[int, str], ...] = (
@@ -168,7 +232,7 @@ class CodeItem:
 
     @property
     def is_nop_only(self) -> bool:
-        if self.insns_size == 0:
+        if self.insns_size == 0 or not self.insns:
             return False
         return all(b == 0 for b in self.insns)
 
@@ -236,14 +300,21 @@ class DexFile:
         dex._parse_class_defs()
         return dex
 
-    def _parse_class_defs(self):
+    def _parse_class_defs(self) -> None:
         h = self.header
+        data_len = len(self.data)
         if h.class_defs_size == 0 or h.class_defs_off == 0:
             return
+        if h.class_defs_off < HEADER_SIZE or h.class_defs_off >= data_len:
+            return
 
-        for i in range(h.class_defs_size):
+        # Clamp count upfront so anti-parser 0x7FFFFFFF counts never spin.
+        max_possible = (data_len - h.class_defs_off) // self.CLASSDEF_STRUCT_SIZE
+        count = min(h.class_defs_size, max(0, max_possible))
+
+        for i in range(count):
             off = h.class_defs_off + i * self.CLASSDEF_STRUCT_SIZE
-            if off + self.CLASSDEF_STRUCT_SIZE > len(self.data):
+            if off + self.CLASSDEF_STRUCT_SIZE > data_len:
                 break
             vals = struct.unpack_from(f"{self.fmt}8I", self.data, off)
             cdef = ClassDef(
@@ -256,11 +327,9 @@ class DexFile:
                 class_data_off=vals[6],
                 static_values_off=vals[7],
             )
-            if cdef.class_data_off != 0 and cdef.class_data_off < len(self.data):
-                try:
+            if HEADER_SIZE <= cdef.class_data_off < data_len:
+                with contextlib.suppress(IndexError, ValueError, struct.error):
                     cdef.class_data = self._parse_class_data(cdef.class_data_off)
-                except (IndexError, struct.error):
-                    pass
             self.class_defs.append(cdef)
 
     def _parse_class_data(self, off: int) -> ClassData:
@@ -268,6 +337,16 @@ class DexFile:
         instance_fields_size, off = _uleb128(self.data, off)
         direct_methods_size, off = _uleb128(self.data, off)
         virtual_methods_size, off = _uleb128(self.data, off)
+
+        # Upfront lower-bound check: each encoded_field needs >= 2 bytes and
+        # each encoded_method needs >= 3 bytes. Rejects malformed/anti-jadx
+        # count bombs in O(1) without allocating large lists.
+        min_needed = (
+            (static_fields_size + instance_fields_size) * 2
+            + (direct_methods_size + virtual_methods_size) * 3
+        )
+        if off + min_needed > len(self.data):
+            raise ValueError("class_data member counts exceed remaining DEX bytes")
 
         static_fields, off = self._parse_encoded_fields(off, static_fields_size)
         instance_fields, off = self._parse_encoded_fields(off, instance_fields_size)
@@ -282,38 +361,51 @@ class DexFile:
         )
 
     def _parse_encoded_fields(self, off: int, count: int) -> tuple[list[EncodedField], int]:
-        fields = []
+        if count < 0 or off + count * 2 > len(self.data):
+            raise ValueError("encoded_fields count exceeds DEX bounds")
+        fields: list[EncodedField] = []
         idx = 0
         for _ in range(count):
             idx_diff, off = _uleb128(self.data, off)
             access_flags, off = _uleb128(self.data, off)
             idx += idx_diff
+            if idx > 0xFFFFFFFF:
+                raise ValueError("encoded_field index overflow")
             fields.append(EncodedField(field_idx=idx, access_flags=access_flags))
         return fields, off
 
     def _parse_encoded_methods(self, off: int, count: int) -> tuple[list[EncodedMethod], int]:
-        methods = []
+        if count < 0 or off + count * 3 > len(self.data):
+            raise ValueError("encoded_methods count exceeds DEX bounds")
+        methods: list[EncodedMethod] = []
         idx = 0
+        data_len = len(self.data)
         for _ in range(count):
             idx_diff, off = _uleb128(self.data, off)
             access_flags, off = _uleb128(self.data, off)
             code_off, off = _uleb128(self.data, off)
             idx += idx_diff
+            if idx > 0xFFFFFFFF:
+                raise ValueError("encoded_method index overflow")
             code_item = None
-            if code_off != 0 and code_off < len(self.data):
-                try:
+            if HEADER_SIZE <= code_off < data_len:
+                with contextlib.suppress(IndexError, ValueError, struct.error):
                     code_item = self._parse_code_item(code_off)
-                except (IndexError, struct.error):
-                    pass
-            methods.append(EncodedMethod(
-                method_idx=idx,
-                access_flags=access_flags,
-                code_off=code_off,
-                code_item=code_item,
-            ))
+            methods.append(
+                EncodedMethod(
+                    method_idx=idx,
+                    access_flags=access_flags,
+                    code_off=code_off,
+                    code_item=code_item,
+                )
+            )
         return methods, off
 
     def _parse_code_item(self, off: int) -> CodeItem:
+        data_len = len(self.data)
+        if off < HEADER_SIZE or off + 16 > data_len:
+            raise IndexError("code_item header out of bounds")
+
         vals = struct.unpack_from(f"{self.fmt}4H2I", self.data, off)
         registers_size = vals[0]
         ins_size = vals[1]
@@ -323,8 +415,9 @@ class DexFile:
         insns_size = vals[5]
 
         insns_off = off + 16
-        insns_byte_count = insns_size * 2
-        insns = self.data[insns_off:insns_off + insns_byte_count]
+        available = max(0, data_len - insns_off)
+        insns_byte_count = min(insns_size * 2, available)
+        insns = self.data[insns_off : insns_off + insns_byte_count]
 
         item = CodeItem(
             registers_size=registers_size,
@@ -345,25 +438,37 @@ class DexFile:
 
     def get_string(self, idx: int) -> str | None:
         h = self.header
-        if idx < 0 or idx >= h.string_ids_size:
+        data_len = len(self.data)
+        if idx < 0 or idx >= h.string_ids_size or h.string_ids_off < HEADER_SIZE:
             return None
         str_id_off = h.string_ids_off + idx * 4
-        if str_id_off + 4 > len(self.data):
+        if str_id_off + 4 > data_len:
             return None
         data_off = struct.unpack_from(f"{self.fmt}I", self.data, str_id_off)[0]
-        if data_off >= len(self.data):
+        if data_off < HEADER_SIZE or data_off >= data_len:
             return None
-        # skip MUTF-8 size (uleb128)
         try:
-            _, pos = _uleb128(self.data, data_off)
-            end = self.data.index(0, pos)
-            return self.data[pos:end].decode("utf-8", errors="replace")
+            utf16_len, pos = _uleb128(self.data, data_off)
+            # Each UTF-16 code unit takes at most 3 bytes in MUTF-8; bound scan
+            # window to prevent O(N^2) scans on adversarial non-null-terminated tails.
+            scan_cap = min(
+                data_len,
+                pos + min(max(256, utf16_len * 3 + 16), _MAX_STRING_SCAN_BYTES),
+            )
+            end = self.data.find(0, pos, scan_cap)
+            if end < 0:
+                return None
+            raw = self.data[pos:end]
+            # Handle Modified UTF-8 encoded null bytes (\xC0\x80 -> \x00) cleanly
+            if b"\xc0\x80" in raw:
+                raw = raw.replace(b"\xc0\x80", b"\x00")
+            return raw.decode("utf-8", errors="replace")
         except (IndexError, ValueError, UnicodeDecodeError):
             return None
 
     def get_type_name(self, idx: int) -> str | None:
         h = self.header
-        if idx < 0 or idx >= h.type_ids_size:
+        if idx < 0 or idx >= h.type_ids_size or h.type_ids_off < HEADER_SIZE:
             return None
         type_id_off = h.type_ids_off + idx * 4
         if type_id_off + 4 > len(self.data):
@@ -374,18 +479,19 @@ class DexFile:
     def get_proto(self, idx: int) -> tuple[str | None, str | None, list[str]]:
         """Resolve proto_idx to (shorty, return_type, param_types)."""
         h = self.header
-        if idx < 0 or idx >= h.proto_ids_size:
+        data_len = len(self.data)
+        if idx < 0 or idx >= h.proto_ids_size or h.proto_ids_off < HEADER_SIZE:
             return None, None, []
         pid_off = h.proto_ids_off + idx * 12
-        if pid_off + 12 > len(self.data):
+        if pid_off + 12 > data_len:
             return None, None, []
         shorty_idx, ret_type_idx, params_off = struct.unpack_from(f"{self.fmt}3I", self.data, pid_off)
         shorty = self.get_string(shorty_idx)
         ret_type = self.get_type_name(ret_type_idx)
         params: list[str] = []
-        if params_off != 0 and params_off + 4 <= len(self.data):
+        if HEADER_SIZE <= params_off <= data_len - 4:
             count = struct.unpack_from(f"{self.fmt}I", self.data, params_off)[0]
-            if count <= 256 and params_off + 4 + count * 2 <= len(self.data):
+            if count <= 256 and params_off + 4 + count * 2 <= data_len:
                 for i in range(count):
                     t_idx = struct.unpack_from(f"{self.fmt}H", self.data, params_off + 4 + i * 2)[0]
                     t_name = self.get_type_name(t_idx)
@@ -396,7 +502,7 @@ class DexFile:
     def get_method_name(self, idx: int) -> str | None:
         """Resolve method_idx to the method's simple name."""
         h = self.header
-        if idx < 0 or idx >= h.method_ids_size:
+        if idx < 0 or idx >= h.method_ids_size or h.method_ids_off < HEADER_SIZE:
             return None
         mid_off = h.method_ids_off + idx * 8
         if mid_off + 8 > len(self.data):
@@ -407,7 +513,7 @@ class DexFile:
     def get_method_full(self, idx: int) -> tuple[str | None, str | None]:
         """Resolve method_idx to (class_descriptor, method_name)."""
         h = self.header
-        if idx < 0 or idx >= h.method_ids_size:
+        if idx < 0 or idx >= h.method_ids_size or h.method_ids_off < HEADER_SIZE:
             return None, None
         mid_off = h.method_ids_off + idx * 8
         if mid_off + 8 > len(self.data):
@@ -418,7 +524,7 @@ class DexFile:
     def get_method_signature(self, idx: int) -> tuple[str | None, str | None, str]:
         """Resolve method_idx to (class_descriptor, method_name, '(params)ret')."""
         h = self.header
-        if idx < 0 or idx >= h.method_ids_size:
+        if idx < 0 or idx >= h.method_ids_size or h.method_ids_off < HEADER_SIZE:
             return None, None, "()?"
         mid_off = h.method_ids_off + idx * 8
         if mid_off + 8 > len(self.data):
@@ -431,7 +537,7 @@ class DexFile:
     def get_field_full(self, idx: int) -> tuple[str | None, str | None]:
         """Resolve field_idx to (class_descriptor, field_name)."""
         h = self.header
-        if idx < 0 or idx >= h.field_ids_size:
+        if idx < 0 or idx >= h.field_ids_size or h.field_ids_off < HEADER_SIZE:
             return None, None
         fid_off = h.field_ids_off + idx * 8
         if fid_off + 8 > len(self.data):
@@ -442,7 +548,7 @@ class DexFile:
     def get_field_detail(self, idx: int) -> tuple[str | None, str | None, str | None]:
         """Resolve field_idx to (class_descriptor, field_name, field_type)."""
         h = self.header
-        if idx < 0 or idx >= h.field_ids_size:
+        if idx < 0 or idx >= h.field_ids_size or h.field_ids_off < HEADER_SIZE:
             return None, None, None
         fid_off = h.field_ids_off + idx * 8
         if fid_off + 8 > len(self.data):
@@ -453,10 +559,11 @@ class DexFile:
     def get_interfaces(self, cdef: ClassDef) -> list[str]:
         """Resolve the interface type descriptors implemented by ``cdef``."""
         off = cdef.interfaces_off
-        if off == 0 or off + 4 > len(self.data):
+        data_len = len(self.data)
+        if off < HEADER_SIZE or off + 4 > data_len:
             return []
         count = struct.unpack_from(f"{self.fmt}I", self.data, off)[0]
-        if count > 256 or off + 4 + count * 2 > len(self.data):
+        if count > _MAX_TYPE_LIST_ENTRIES or off + 4 + count * 2 > data_len:
             return []
         interfaces: list[str] = []
         for i in range(count):
@@ -473,7 +580,7 @@ class DexFile:
 
     @property
     def all_methods(self) -> list[EncodedMethod]:
-        methods = []
+        methods: list[EncodedMethod] = []
         for cdef in self.class_defs:
             if cdef.class_data:
                 methods.extend(cdef.class_data.direct_methods)

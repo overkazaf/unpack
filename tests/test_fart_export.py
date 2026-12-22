@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import struct
-from pathlib import Path
 
-import pytest
-
-from unpack.export.fart import FartExporter, FartBinEntry, FartExportResult
+from unpack.export.fart import FartBinEntry, FartExporter
 
 
 class TestFartBinEntry:

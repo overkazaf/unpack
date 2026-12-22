@@ -12,6 +12,10 @@
     return global.UnpackUI ? global.UnpackUI.esc(v) : String(v || "");
   }
 
+  function safeUrl(u) {
+    return global.UnpackUI ? global.UnpackUI.safeUrl(u) : "#";
+  }
+
   let managerOpen = false;
 
   async function loadWorkspaces() {
@@ -45,7 +49,7 @@
         pipeline_runs: hist.pipeline_runs || [],
         ai_analyses: hist.ai_analyses || [],
       };
-    } catch (err) {
+    } catch (_) {
       Store.degraded.workspaceHistory = true;
     }
   }
@@ -160,7 +164,9 @@
     const notes = ta ? ta.value : sample.notes || "";
     try {
       const res = await global.UnpackAPI.updateSampleNotes(sample.id, { notes });
-      Store.activeSample.notes = res.sample.notes;
+      if (Store.activeSample && Store.activeSample.id === sample.id) {
+        Store.activeSample.notes = res.sample.notes;
+      }
       global.UnpackUI.toast(t("ws.notes.saved"), "ok");
       await refreshHistory(Store.activeWorkspaceId);
     } catch (err) {
@@ -185,14 +191,16 @@
         class_name: className,
         method_name: methodName,
         method_idx: Number(methodIdx),
-        label: `${className.replace(/^L|;$/g, "").split("/").pop()}.${methodName}`,
+        label: `${className.replace(/^L|;$/g, "").split("/").pop().split(".").pop()}.${methodName}`,
         created_at: new Date().toISOString(),
       });
       added = true;
     }
     try {
       const res = await global.UnpackAPI.updateSampleNotes(sample.id, { bookmarks: cur });
-      Store.activeSample.bookmarks = res.sample.bookmarks || cur;
+      if (Store.activeSample && Store.activeSample.id === sample.id) {
+        Store.activeSample.bookmarks = res.sample.bookmarks || cur;
+      }
       global.UnpackUI.toast(
         added ? t("ws.toast.bookmarked", { label: cur[0].label }) : t("ws.toast.unbookmarked"),
         added ? "ok" : "muted"
@@ -210,7 +218,9 @@
     const cur = (sample.bookmarks || []).filter((b) => b.key !== key);
     try {
       const res = await global.UnpackAPI.updateSampleNotes(sample.id, { bookmarks: cur });
-      Store.activeSample.bookmarks = res.sample.bookmarks || cur;
+      if (Store.activeSample && Store.activeSample.id === sample.id) {
+        Store.activeSample.bookmarks = res.sample.bookmarks || cur;
+      }
       global.UnpackUI.toast(t("ws.toast.unbookmarked"), "muted");
       if (global.UnpackApp) global.UnpackApp.render();
     } catch (err) {
@@ -240,12 +250,12 @@
                       `<option value="${esc(w.id)}" ${w.id === Store.activeWorkspaceId ? "selected" : ""}>${w.pinned ? "★ " : ""}${esc(w.name)}</option>`
                   )
                   .join("")
-              : `<option value="default">Default Workspace</option>`
+              : `<option value="default">${esc(t("ws.default_name"))}</option>`
           }
         </select>
         ${
           active
-            ? `<div class="ws-rail-meta mono">${esc(t("ws.meta", { samples: active.sample_count || 0, runs: active.pipeline_run_count || 0 }))}</div>`
+            ? `<div class="ws-rail-meta mono">${esc(t("ws.meta", { samples: Number(active.sample_count || 0), runs: Number(active.pipeline_run_count || 0) }))}</div>`
             : ""
         }
       </div>
@@ -277,6 +287,7 @@
     const rows = list
       .map((w) => {
         const isActive = w.id === Store.activeWorkspaceId;
+        const aiCount = Number(w.ai_analysis_count || 0);
         return `
           <div class="ws-mgr-row ${isActive ? "active" : ""}">
             <div class="ws-mgr-main">
@@ -286,13 +297,13 @@
                 ${w.is_default ? UI.badge(t("ws.modal.default_badge"), "muted") : ""}
               </div>
               <div class="ws-mgr-sub">${esc(w.description || "—")}</div>
-              <div class="ws-mgr-meta mono">${esc(t("ws.meta", { samples: w.sample_count || 0, runs: w.pipeline_run_count || 0 }))} &middot; AI: ${w.ai_analysis_count || 0} &middot; ${esc((w.updated_at || "").slice(0, 19).replace("T", " "))}</div>
+              <div class="ws-mgr-meta mono">${esc(t("ws.meta", { samples: Number(w.sample_count || 0), runs: Number(w.pipeline_run_count || 0) }))} &middot; AI: ${aiCount} &middot; ${esc((w.updated_at || "").slice(0, 19).replace("T", " "))}</div>
             </div>
             <div class="toolbar">
               ${!isActive ? `<button class="btn btn-primary btn-xs" type="button" data-action="ws-activate" data-id="${esc(w.id)}">${esc(t("ws.modal.switch"))}</button>` : ""}
               <button class="btn btn-subtle btn-xs" type="button" data-action="ws-pin" data-id="${esc(w.id)}" data-pinned="${w.pinned ? "1" : "0"}">${esc(w.pinned ? t("ws.modal.unpin") : t("ws.modal.pin"))}</button>
               <button class="btn btn-subtle btn-xs" type="button" data-action="ws-rename" data-id="${esc(w.id)}" data-name="${esc(w.name)}">${esc(t("ws.modal.rename"))}</button>
-              <a class="btn btn-subtle btn-xs" href="${esc(global.UnpackAPI.workspaceExportUrl(w.id))}">${esc(t("ws.modal.export"))}</a>
+              <a class="btn btn-subtle btn-xs" href="${safeUrl(global.UnpackAPI.workspaceExportUrl(w.id))}">${esc(t("ws.modal.export"))}</a>
               ${!w.is_default ? `<button class="btn btn-danger btn-xs" type="button" data-action="ws-delete" data-id="${esc(w.id)}">${esc(t("ws.modal.delete"))}</button>` : ""}
             </div>
           </div>
@@ -337,18 +348,18 @@
         const fileOk = liveMatch ? liveMatch.file_available : false;
         const packer = (s.scan_result || {}).packer_name;
         const prot = (s.scan_result || {}).protection_level;
-        const aiCnt = (s.ai_analyses || []).length;
-        const bmCnt = (s.bookmarks || []).length;
+        const aiCnt = Number((s.ai_analyses || []).length);
+        const bmCnt = Number((s.bookmarks || []).length);
         return `
           <tr>
             <td>
               <div class="mono" style="font-weight:600">${esc(s.filename)}</div>
               <div style="font-size:11px;color:var(--text-muted)">
                 ${esc((s.updated_at || "").slice(0, 19).replace("T", " "))} &middot; <span class="mono">${esc((s.sha256 || sid).slice(0, 12))}</span>
-                ${s.notes ? ` &middot; 📝 ${esc(s.notes.slice(0, 48))}` : ""}
+                ${s.notes ? ` &middot; ${esc(s.notes.slice(0, 48))}` : ""}
               </div>
             </td>
-            <td>${fileOk ? UI.badge(t("ws.history.local_ready"), "ok") : UI.badge(t("ws.history.snapshot_only"), "violet")}</td>
+            <td>${fileOk ? UI.badge(t("ws.history.local_ready"), "ok") : UI.badge(t("ws.history.snapshot_only"), "teal")}</td>
             <td>${packer ? `${UI.badge(packer, "accent")} ${UI.protectionBadge(prot)}` : UI.badge("—", "muted")}</td>
             <td class="mono num">AI ${aiCnt} &middot; ★ ${bmCnt}</td>
             <td class="num">
@@ -361,17 +372,20 @@
 
     const runRows = runs
       .slice(0, 20)
-      .map(
-        (r) => `
+      .map((r) => {
+        const st = String(r.status || "done").toLowerCase();
+        const tone = st === "done" || st === "completed" ? "ok" : st === "failed" ? "danger" : st === "cancelled" ? "warn" : "accent";
+        const dur = Number(r.duration_ms || 0);
+        return `
           <tr>
             <td class="mono">${esc(r.name || r.id)}</td>
-            <td>${UI.badge(String(r.status || "done").toUpperCase(), r.status === "done" || r.status === "completed" ? "ok" : r.status === "failed" ? "danger" : "accent")}</td>
+            <td>${UI.badge(st.toUpperCase(), tone)}</td>
             <td style="color:var(--text-secondary)">${esc(r.summary || r.stage || "—")}</td>
-            <td class="mono num">${r.duration_ms ? `${r.duration_ms} ms` : "—"}</td>
+            <td class="mono num">${dur ? `${dur} ms` : "—"}</td>
             <td class="mono" style="font-size:11px;color:var(--text-muted)">${esc((r.created_at || "").slice(0, 19).replace("T", " "))}</td>
           </tr>
-        `
-      )
+        `;
+      })
       .join("");
 
     const aiRows = analyses
@@ -379,7 +393,7 @@
       .map(
         (a) => `
           <tr>
-            <td>${UI.badge(a.module, "violet")}</td>
+            <td>${UI.badge(a.module, "teal")}</td>
             <td style="font-weight:600">${esc(a.title || a.module)}</td>
             <td style="color:var(--text-secondary);font-size:12px">${esc((a.summary || "").slice(0, 110))}</td>
             <td class="mono" style="font-size:11px">${esc(a.provider)}/${esc(a.model)}</td>
@@ -417,7 +431,7 @@
             ${
               runs.length
                 ? `<div class="table-wrap"><table class="data-table">
-                    <thead><tr><th>Run</th><th>${esc(t("common.status"))}</th><th>Summary</th><th class="num">Time</th><th>At</th></tr></thead>
+                    <thead><tr><th>${esc(t("ws.history.col_run"))}</th><th>${esc(t("common.status"))}</th><th>${esc(t("ws.history.col_summary"))}</th><th class="num">${esc(t("ws.history.col_time"))}</th><th>${esc(t("ws.history.col_at"))}</th></tr></thead>
                     <tbody>${runRows}</tbody>
                   </table></div>`
                 : `<div class="panel-body" style="color:var(--text-muted)">${esc(t("ws.history.runs_empty"))}</div>`
@@ -431,7 +445,7 @@
             ${
               analyses.length
                 ? `<div class="table-wrap"><table class="data-table">
-                    <thead><tr><th>Module</th><th>Title</th><th>Summary</th><th>Model</th><th>At</th></tr></thead>
+                    <thead><tr><th>${esc(t("ws.history.col_module"))}</th><th>${esc(t("ws.history.col_title"))}</th><th>${esc(t("ws.history.col_summary"))}</th><th>${esc(t("ws.history.col_model"))}</th><th>${esc(t("ws.history.col_at"))}</th></tr></thead>
                     <tbody>${aiRows}</tbody>
                   </table></div>`
                 : `<div class="panel-body" style="color:var(--text-muted)">${esc(t("ws.history.ai_empty"))}</div>`
@@ -444,7 +458,6 @@
 
   function renderNotesBookmarksPanel(sample) {
     if (!sample) return "";
-    const UI = global.UnpackUI;
     const bookmarks = sample.bookmarks || [];
     return `
       <div class="panel" id="sampleNotesPanel">

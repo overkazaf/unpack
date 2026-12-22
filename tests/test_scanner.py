@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
+from conftest import apk_path, has_apk
 
 from unpack.core.scanner import PackerScanner, ProtectionLevel
-from conftest import has_apk, apk_path
 
 
 @pytest.fixture
@@ -106,7 +104,7 @@ class TestSignaturesExtractionAndExitStack:
         from unpack.core.signatures import PACKER_SIGNATURES as sig_db
 
         assert scanner_sigs is sig_db
-        assert len(sig_db) == 24
+        assert len(sig_db) == 30
 
     def test_extra_apks_closed_on_exception(self, scanner, tmp_path, monkeypatch):
         import zipfile

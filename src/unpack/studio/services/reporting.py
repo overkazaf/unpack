@@ -25,7 +25,7 @@ def render_commercial_report(
 
     Returns ``(content_str, mimetype, filename_ext)``.
     """
-    from unpack.core.reporter import ReportGenerator, Reporter
+    from unpack.core.reporter import Reporter, ReportGenerator
 
     norm_fmt = fmt.lower().strip()
     if norm_fmt == "md":

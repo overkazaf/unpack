@@ -4,6 +4,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from unpack.logging_config import get_logger
 from unpack.repair.dex_parser import DexFile
@@ -12,6 +13,7 @@ log = get_logger(__name__)
 
 # Matches classes.dex, classes2.dex, classes10.dex, ... at the root of the APK zip.
 _DEX_NAME_RE = re.compile(r"^classes\d*\.dex$")
+_MAX_APK_DEX_ENTRY_BYTES = 128 * 1024 * 1024
 
 
 class DexClassLister:
@@ -35,25 +37,56 @@ class DexClassLister:
         """Parse a DEX file on disk and return its class descriptors."""
         return self.list_classes(dex_path.read_bytes())
 
-    def list_from_apk(self, apk_path: Path) -> dict[str, list[str]]:
+    def list_from_apk(
+        self,
+        apk_path: Path,
+        *,
+        max_entry_bytes: int = _MAX_APK_DEX_ENTRY_BYTES,
+        max_total_bytes: int = 512 * 1024 * 1024,
+    ) -> dict[str, list[str]]:
         """Read every top-level ``classes*.dex`` entry from an APK.
 
         Returns a mapping of DEX entry name (e.g. ``classes.dex``,
         ``classes2.dex``) to the list of class descriptors it defines.
-        DEX entries that fail to parse are kept with an empty class list
-        rather than raising, so a single corrupt DEX doesn't abort the
-        whole listing.
+        DEX entries that fail to parse or exceed safety caps are kept with
+        an empty class list rather than raising.
         """
         result: dict[str, list[str]] = {}
+        total_read = 0
         with zipfile.ZipFile(apk_path) as zf:
-            dex_names = sorted(n for n in zf.namelist() if _DEX_NAME_RE.match(n))
-            for name in dex_names:
-                data = zf.read(name)
+            dex_infos = sorted(
+                (info for info in zf.infolist() if _DEX_NAME_RE.match(info.filename)),
+                key=lambda info: info.filename,
+            )
+            for info in dex_infos:
+                if info.filename in result:
+                    continue
+                remaining = max_total_bytes - total_read
+                eff_limit = min(max_entry_bytes, max(0, remaining))
+                if remaining <= 0 or info.file_size > eff_limit:
+                    log.debug(
+                        "DexClassLister skipping oversized DEX entry %s (%d bytes)",
+                        info.filename,
+                        info.file_size,
+                    )
+                    result[info.filename] = []
+                    continue
                 try:
-                    result[name] = self.list_classes(data)
+                    with zf.open(info, "r") as fp:
+                        data = fp.read(eff_limit + 1)
+                    if len(data) > eff_limit:
+                        log.debug(
+                            "DexClassLister skipping zip-bomb DEX stream %s (>%d bytes)",
+                            info.filename,
+                            eff_limit,
+                        )
+                        result[info.filename] = []
+                        continue
+                    total_read += len(data)
+                    result[info.filename] = self.list_classes(data)
                 except Exception as exc:
-                    log.debug("DexClassLister skipping corrupt entry %s: %s", name, exc)
-                    result[name] = []
+                    log.debug("DexClassLister skipping corrupt entry %s: %s", info.filename, exc)
+                    result[info.filename] = []
         return result
 
 
@@ -63,12 +96,7 @@ class ClassMapper:
     """
 
     def build_index(self, original: dict[str, list[str]]) -> dict[str, str]:
-        """Build a reverse index: class descriptor -> original DEX name.
-
-        If (unexpectedly) the same class descriptor appears in more than
-        one original DEX file, the first DEX encountered (in dict
-        iteration order) wins.
-        """
+        """Build a reverse index: class descriptor -> original DEX name."""
         index: dict[str, str] = {}
         for dex_name, classes in original.items():
             for cls in classes:
@@ -80,12 +108,7 @@ class ClassMapper:
         original: dict[str, list[str]],
         dumped: dict[str, list[str]],
     ) -> dict[str, str | None]:
-        """Map every class seen in the dumped DEX files to its original DEX.
-
-        Returns a dict of class descriptor -> original DEX name, or
-        ``None`` if the class wasn't present in the original APK (e.g. a
-        dynamically generated or newly loaded class).
-        """
+        """Map every class seen in the dumped DEX files to its original DEX."""
         index = self.build_index(original)
         mapping: dict[str, str | None] = {}
         for classes in dumped.values():
@@ -101,3 +124,12 @@ class ReassembleResult:
     classes_unmapped: int = 0
     output_files: list[str] = field(default_factory=list)
     error: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "success": self.success,
+            "classes_mapped": self.classes_mapped,
+            "classes_unmapped": self.classes_unmapped,
+            "output_files": list(self.output_files),
+            "error": self.error,
+        }

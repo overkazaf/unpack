@@ -5,8 +5,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-
 from conftest import apk_path, has_apk
+
 from unpack.core.errors import ApkValidationError, ErrorCode, UnpackError
 from unpack.core.inspector import ApkInspector, ApkInspectResult, _detect_apk_sig_block_schemes
 from unpack.core.scanner import PackerScanner, ProtectionLevel

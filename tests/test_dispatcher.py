@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from unpack.core.dispatcher import Dispatcher, _ENGINE_PRIORITY
-from unpack.core.scanner import ScanResult, ProtectionLevel
+from unpack.core.dispatcher import _ENGINE_PRIORITY, Dispatcher
+from unpack.core.scanner import ProtectionLevel, ScanResult
 from unpack.engines.base import EngineType
 
 

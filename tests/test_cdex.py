@@ -4,9 +4,7 @@ import hashlib
 import struct
 import zlib
 
-import pytest
-
-from unpack.repair.dex_parser import CDEX_MAGIC, is_cdex
+from unpack.repair.dex_parser import is_cdex
 from unpack.repair.dex_repair import DexRepairPipeline
 
 

@@ -5,11 +5,10 @@ import json
 import pytest
 
 from unpack.core.reporter import (
-    AuditFinding,
     AuditReport,
     QualityReport,
-    ReportGenerator,
     Reporter,
+    ReportGenerator,
     render_html,
     render_json,
     render_markdown,

@@ -1,5 +1,5 @@
 /**
- * UNPACK Studio — XSS-Safe UI Components & Micro-Visualizations
+ * UNPACK Studio — XSS-Safe UI Components, Clipboard Helpers & Micro-Visualizations
  */
 (function (global) {
   "use strict";
@@ -10,7 +10,10 @@
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;",
+    "`": "&#96;",
   };
+
+  const SAFE_TONES = new Set(["ok", "warn", "danger", "accent", "teal", "violet", "muted"]);
 
   function t(key, params) {
     return global.UnpackI18n ? global.UnpackI18n.t(key, params) : key;
@@ -18,7 +21,21 @@
 
   function esc(val) {
     if (val === null || val === undefined) return "";
-    return String(val).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
+    return String(val).replace(/[&<>"'`]/g, (ch) => ESC_MAP[ch]);
+  }
+
+  function safeTone(tone, fallback = "muted") {
+    const k = String(tone || "").toLowerCase();
+    return SAFE_TONES.has(k) ? k : fallback;
+  }
+
+  function safeUrl(rawUrl) {
+    const s = String(rawUrl || "").trim();
+    if (!s || s === "#") return "#";
+    if (s.startsWith("/api/") && !s.startsWith("//") && !/[\x00-\x1f]/.test(s)) {
+      return esc(s);
+    }
+    return "#";
   }
 
   function fmtBytes(bytes) {
@@ -33,13 +50,13 @@
   }
 
   function badge(text, tone = "muted") {
-    return `<span class="badge badge-${esc(tone)}">${esc(text)}</span>`;
+    return `<span class="badge badge-${safeTone(tone)}">${esc(text)}</span>`;
   }
 
   function protectionBadge(level) {
     const tones = {
       vmp: "danger",
-      dex2c: "violet",
+      dex2c: "teal",
       function_extraction: "warn",
       dex_encryption: "accent",
       none: "ok",
@@ -68,12 +85,13 @@
     const h = String(health || "ok").toLowerCase();
     if (h === "vmp" || h === "vmp_stub") return badge("VMP", "danger");
     if (h === "nop") return badge("NOP", "warn");
+    if (h === "native" || h === "abstract") return badge(h.toUpperCase(), "teal");
     if (h === "empty") return badge("EMPTY", "muted");
     return badge("OK", "ok");
   }
 
   function kindBadge(kind) {
-    const tones = { apk: "accent", dex: "violet", dex_dir: "ok" };
+    const tones = { apk: "accent", dex: "teal", dex_dir: "ok" };
     const k = String(kind || "").toLowerCase();
     const tone = tones[k] || "muted";
     const label = tones[k] ? t(`badge.${k}`) : String(kind || "").toUpperCase();
@@ -85,15 +103,16 @@
     const r = 24;
     const c = 2 * Math.PI * r;
     const offset = c * (1 - clamped / 100);
+    const st = safeTone(tone, "accent");
     const colorVar =
-      tone === "danger"
+      st === "danger"
         ? "var(--danger)"
-        : tone === "warn"
+        : st === "warn"
         ? "var(--warn)"
-        : tone === "ok"
+        : st === "ok"
         ? "var(--ok)"
-        : tone === "violet"
-        ? "var(--violet)"
+        : st === "teal" || st === "violet"
+        ? "var(--teal)"
         : "var(--accent)";
     return `
       <div class="gauge-box">
@@ -111,12 +130,67 @@
   }
 
   function kpi(label, value, sub = "", tone = "") {
-    const style = tone ? ` style="color:var(--${esc(tone)})"` : "";
+    const toneCls = tone ? ` kpi-tone-${safeTone(tone)}` : "";
     return `
       <div class="kpi-card">
         <div class="kpi-label">${esc(label)}</div>
-        <div class="kpi-value"${style}>${esc(value)}</div>
+        <div class="kpi-value${toneCls}">${esc(value)}</div>
         ${sub ? `<div class="kpi-sub">${esc(sub)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  function copyChip(rawValue, displayValue, copyLabel = "") {
+    const val = String(rawValue || "");
+    if (!val) return `<span class="mono" style="color:var(--text-muted)">—</span>`;
+    const disp = displayValue !== undefined && displayValue !== null ? String(displayValue) : val;
+    return `
+      <button class="copy-chip" type="button" data-action="copy-text" data-copy="${esc(val)}" data-copy-label="${esc(copyLabel)}" title="${esc(t("common.click_to_copy"))}: ${esc(val.slice(0, 120))}">
+        <span class="copy-chip-text">${esc(disp)}</span>
+        <span class="copy-chip-ico" aria-hidden="true">⧉</span>
+      </button>
+    `;
+  }
+
+  function cliCommandBar(cmdText, label = "CLI") {
+    const cmd = String(cmdText || "").trim();
+    if (!cmd) return "";
+    return `
+      <div class="cli-cmd-bar">
+        <div class="cli-cmd-code" title="${esc(cmd)}">
+          <span class="cli-cmd-prompt">$</span>
+          <span>${esc(cmd)}</span>
+        </div>
+        <button class="btn btn-subtle btn-xs" type="button" data-action="copy-text" data-copy="${esc(cmd)}" data-copy-label="${esc(label)}">
+          ⧉ ${esc(t("common.copy_cli"))}
+        </button>
+      </div>
+    `;
+  }
+
+  function skeletonPanel(lines = 4) {
+    const widths = ["med", "", "short", "med", ""];
+    const items = [];
+    for (let i = 0; i < lines; i++) {
+      const cls = widths[i % widths.length];
+      items.push(`<div class="skeleton-line ${cls}"></div>`);
+    }
+    return `<div class="panel"><div class="skeleton-stack" aria-busy="true">${items.join("")}</div></div>`;
+  }
+
+  function errorBanner(message, retryAction = "") {
+    if (!message) return "";
+    return `
+      <div class="error-banner" role="alert">
+        <div>
+          <span class="error-banner-title">${esc(t("common.error_prefix"))}</span>
+          <span>${esc(message)}</span>
+        </div>
+        ${
+          retryAction
+            ? `<button class="btn btn-subtle btn-xs" type="button" data-action="${esc(retryAction)}">${esc(t("common.retry"))}</button>`
+            : ""
+        }
       </div>
     `;
   }
@@ -143,14 +217,48 @@
     const stack = document.getElementById("toastStack");
     if (!stack) return;
     const el = document.createElement("div");
-    el.className = `toast ${tone}`;
-    el.textContent = message;
+    el.className = `toast ${safeTone(tone, "accent")}`;
+    el.textContent = String(message || "");
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = "0";
       el.style.transition = "opacity 0.2s";
       setTimeout(() => el.remove(), 220);
-    }, 3600);
+    }, 3200);
+  }
+
+  async function copyText(text, label = "") {
+    const str = String(text || "");
+    if (!str) return false;
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(str);
+        ok = true;
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = str;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch (_) {
+        ok = false;
+      }
+    }
+    toast(
+      label ? t("toast.copied_item", { label }) : t("toast.copied"),
+      ok ? "ok" : "warn"
+    );
+    return ok;
   }
 
   let modalPrevFocus = null;
@@ -267,6 +375,8 @@
 
   global.UnpackUI = {
     esc,
+    safeTone,
+    safeUrl,
     fmtBytes,
     fmtNum,
     badge,
@@ -276,9 +386,14 @@
     kindBadge,
     ringGauge,
     kpi,
+    copyChip,
+    cliCommandBar,
+    skeletonPanel,
+    errorBanner,
     emptyState,
     requireSamplePrompt,
     toast,
+    copyText,
     openModal,
     closeModal,
     closeDialog,

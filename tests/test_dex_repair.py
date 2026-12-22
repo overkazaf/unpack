@@ -3,11 +3,10 @@ from __future__ import annotations
 import hashlib
 import struct
 import zlib
-from pathlib import Path
 
 import pytest
 
-from unpack.repair.dex_repair import DexRepairPipeline, RepairResult
+from unpack.repair.dex_repair import DexRepairPipeline
 
 
 @pytest.fixture

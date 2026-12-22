@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
+from conftest import apk_path, has_apk
 from typer.testing import CliRunner
 
 from unpack.cli import app
-from conftest import has_apk, apk_path
 
 runner = CliRunner()
 

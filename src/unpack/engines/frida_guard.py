@@ -20,6 +20,7 @@ fallbacks) from terminating the target before Frida instrumentation is active:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shlex
 import subprocess
@@ -33,12 +34,14 @@ from typing import Any, Literal
 from unpack.engines.frida_scripts import load_seccomp_guard_script
 from unpack.logging_config import get_logger
 from unpack.utils.adb import adb_shell, validate_pid
-from unpack.utils.apk import validate_package_name
+from unpack.utils.apk import validate_component_name, validate_package_name
 
 log = get_logger(__name__)
 
 FridaMode = Literal["spawn", "attach"]
 MessageCallback = Callable[[dict[str, Any], bytes | None], None]
+
+_ALLOWED_SIGNALS = frozenset({"STOP", "CONT", "KILL", "TERM", "0"})
 
 # Frida 17.16+ enforces an internal 8-second spawn-gating watchdog that
 # disables spawn gating and resumes pending processes on expiry. Keep our
@@ -151,13 +154,11 @@ class ProcessIdentity:
             return False
         if self.uid is not None and other.uid is not None and self.uid != other.uid:
             return False
-        if (
+        return not (
             self.starttime is not None
             and other.starttime is not None
             and self.starttime != other.starttime
-        ):
-            return False
-        return True
+        )
 
 
 class AdbProcessController:
@@ -170,20 +171,16 @@ class AdbProcessController:
     def _detect_privilege(self) -> Literal["adbd", "su", "none"]:
         if self._root_mode is not None:
             return self._root_mode
-        try:
+        with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
             out = adb_shell(self.serial, "id", root=False, timeout=5)
             if "uid=0" in out:
                 self._root_mode = "adbd"
                 return self._root_mode
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-            pass
-        try:
+        with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
             out = adb_shell(self.serial, "id", root=True, timeout=5)
             if "uid=0" in out:
                 self._root_mode = "su"
                 return self._root_mode
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-            pass
         self._root_mode = "none"
         return self._root_mode
 
@@ -219,10 +216,16 @@ class AdbProcessController:
                 root=False,
                 timeout=timeout,
             ).strip()
+            safe_comp = ""
             if "/" in resolved and not resolved.startswith("No activity"):
+                with contextlib.suppress(ValueError):
+                    candidate = validate_component_name(resolved, allow_relative=True)
+                    if candidate.startswith(f"{package_name}/"):
+                        safe_comp = candidate
+            if safe_comp:
                 adb_shell(
                     self.serial,
-                    f"am start -n {shlex.quote(resolved)}",
+                    f"am start -n {shlex.quote(safe_comp)}",
                     root=False,
                     timeout=timeout,
                 )
@@ -319,15 +322,18 @@ class AdbProcessController:
 
     def send_signal_verified(self, target: ProcessIdentity, sig: str) -> bool:
         """Send ``sig`` (e.g. ``STOP``, ``CONT``, ``KILL``) iff ``target`` identity still holds."""
+        sig_clean = str(sig).strip().upper()
+        if sig_clean not in _ALLOWED_SIGNALS:
+            raise ValueError(f"Unsupported signal: {sig!r}")
         if not self.verify_pid_identity(target):
             return False
         safe_pid = validate_pid(target.pid)
-        safe_sig = shlex.quote(sig)
+        safe_sig = shlex.quote(sig_clean)
         try:
             self._run_priv(f"kill -{safe_sig} {safe_pid}", timeout=5)
             return True
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
-            log.debug("kill -%s %s failed: %s", sig, safe_pid, exc)
+            log.debug("kill -%s %s failed: %s", sig_clean, safe_pid, exc)
             return False
 
     def wait_until_stopped(self, target: ProcessIdentity, timeout_s: float = 0.5) -> bool:
@@ -692,10 +698,8 @@ class FridaProcessGuard:
 
             if hasattr(device, "off"):
                 for evt, fn in (("spawn-added", on_spawn_added), ("child-added", on_child_added)):
-                    try:
+                    with contextlib.suppress(Exception):
                         device.off(evt, fn)
-                    except Exception:
-                        pass
 
             if gating_enabled and hasattr(device, "disable_spawn_gating"):
                 try:
@@ -706,19 +710,13 @@ class FridaProcessGuard:
 
             for rec in active_records:
                 for scr in (rec.hook_script, rec.seccomp_script):
-                    try:
+                    with contextlib.suppress(Exception):
                         scr.unload()
-                    except Exception:
-                        pass
-                try:
+                with contextlib.suppress(Exception):
                     rec.session.detach()
-                except Exception:
-                    pass
                 if kill_processes:
-                    try:
+                    with contextlib.suppress(Exception):
                         device.kill(rec.pid)
-                    except Exception:
-                        pass
 
             if kill_processes and adb_controller is not None:
                 adb_controller.force_stop(package_name)
@@ -851,10 +849,8 @@ class FridaProcessGuard:
             if not isinstance(pid, int) or pid <= 0:
                 return
             if not is_package_group_process(package_name, identifier):
-                try:
+                with contextlib.suppress(Exception):
                     device.resume(pid)
-                except Exception:
-                    pass
                 return
             with state_lock:
                 if closed or pid in handled_spawn_pids:
@@ -934,31 +930,21 @@ class FridaProcessGuard:
                 active_records = list(records.values())
             if hasattr(device, "off"):
                 for evt in ("spawn-added", "child-added"):
-                    try:
+                    with contextlib.suppress(Exception):
                         device.off(evt, on_spawn_or_child)
-                    except Exception:
-                        pass
             if gating_enabled and hasattr(device, "disable_spawn_gating"):
-                try:
+                with contextlib.suppress(Exception):
                     device.disable_spawn_gating()
-                except Exception:
-                    pass
                 gating_enabled = False
             for rec in active_records:
                 for scr in (rec.hook_script, rec.seccomp_script):
-                    try:
+                    with contextlib.suppress(Exception):
                         scr.unload()
-                    except Exception:
-                        pass
-                try:
+                with contextlib.suppress(Exception):
                     rec.session.detach()
-                except Exception:
-                    pass
                 if kill_processes:
-                    try:
+                    with contextlib.suppress(Exception):
                         device.kill(rec.pid)
-                    except Exception:
-                        pass
             if kill_processes and adb_controller is not None:
                 adb_controller.force_stop(package_name)
 
@@ -1247,11 +1233,14 @@ class FridaProcessGuard:
                     f"Stage-2 hook script error in {identifier} (pid={pid}): {hooks_err_box[0]}"
                 )
 
-            if identity is not None and adb_controller is not None:
-                if not adb_controller.verify_pid_identity(identity):
-                    raise FridaProtectionError(
-                        f"PID {pid} identity changed during hook installation"
-                    )
+            if (
+                identity is not None
+                and adb_controller is not None
+                and not adb_controller.verify_pid_identity(identity)
+            ):
+                raise FridaProtectionError(
+                    f"PID {pid} identity changed during hook installation"
+                )
 
             return GuardedProcessRecord(
                 pid=pid,
@@ -1266,14 +1255,10 @@ class FridaProcessGuard:
         except BaseException:
             for scr in (hook_script, seccomp_script):
                 if scr is not None:
-                    try:
+                    with contextlib.suppress(Exception):
                         scr.unload()
-                    except Exception:
-                        pass
-            try:
+            with contextlib.suppress(Exception):
                 session.detach()
-            except Exception:
-                pass
             raise
 
     @staticmethod

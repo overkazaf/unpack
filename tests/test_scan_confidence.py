@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from unpack.cli import app, EXIT_NO_PACKER, EXIT_OK, _gate_low_confidence
+from unpack.cli import EXIT_NO_PACKER, EXIT_OK, _gate_low_confidence, app
 from unpack.core.scanner import PackerScanner, ScanResult
 
 runner = CliRunner()

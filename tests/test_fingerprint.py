@@ -6,7 +6,6 @@ import pytest
 
 from unpack.core.fingerprint import FingerprintResult, PackerFingerprint
 
-
 MAPS_CLEAN = """\
 12c00000-12c21000 rw-p 00000000 00:00 0                                  [anon:dalvik-main space]
 7f1234560000-7f1234580000 r-xp 00000000 fd:00 1234  /system/lib64/libc.so
@@ -157,9 +156,11 @@ class TestPackerFingerprintProbe:
                 return ""
             return ""
 
-        with patch("unpack.core.fingerprint.adb_shell", side_effect=fake_adb_shell):
-            with patch.object(fp, "_read_thread_comms", return_value=comms):
-                result = fp.probe("emulator-5554", "12345")
+        with (
+            patch("unpack.core.fingerprint.adb_shell", side_effect=fake_adb_shell),
+            patch.object(fp, "_read_thread_comms", return_value=comms),
+        ):
+            result = fp.probe("emulator-5554", "12345")
 
         assert result.dalvik_anon_regions == 15
         assert result.has_ptrace_protection is True
@@ -170,9 +171,8 @@ class TestPackerFingerprintProbe:
         with patch(
             "unpack.core.fingerprint.adb_shell",
             side_effect=OSError("adb not found"),
-        ):
-            with patch.object(fp, "_read_thread_comms", return_value=[]):
-                result = fp.probe("emulator-5554", "12345")
+        ), patch.object(fp, "_read_thread_comms", return_value=[]):
+            result = fp.probe("emulator-5554", "12345")
 
         assert isinstance(result, FingerprintResult)
         assert result.dalvik_anon_regions == 0

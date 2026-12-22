@@ -7,6 +7,7 @@ atomic JSON snapshot/index helpers under ``~/.unpack/studio`` (configurable via
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -356,8 +357,9 @@ class WorkspaceStore:
         self._lock = threading.RLock()
         self._conn = self._open_db_with_recovery()
         self.ensure_default_workspace()
+        self._heal_index_mirror_if_corrupt()
 
-    def __enter__(self) -> "WorkspaceStore":
+    def __enter__(self) -> WorkspaceStore:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -383,12 +385,21 @@ class WorkspaceStore:
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA busy_timeout=30000;")
+        if os.name == "posix" and self.db_path.exists():
+            try:
+                os.chmod(self.db_path, 0o600)
+            except OSError as exc:
+                logger.debug("Could not chmod workspace DB %s: %s", self.db_path, exc)
         return conn
 
     def _open_db_with_recovery(self) -> sqlite3.Connection:
-        """Open SQLite DB, quarantining a corrupt file and reinitializing cleanly."""
+        """Open SQLite DB, running quick_check and quarantining any corrupt DB cleanly."""
+        conn: sqlite3.Connection | None = None
         try:
             conn = self._connect()
+            chk = conn.execute("PRAGMA quick_check(1);").fetchone()
+            if not chk or str(chk[0]).strip().lower() != "ok":
+                raise sqlite3.DatabaseError(f"PRAGMA quick_check failed: {chk[0] if chk else 'empty'}")
             conn.executescript(_SCHEMA_SQL)
             conn.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
@@ -397,6 +408,9 @@ class WorkspaceStore:
             conn.commit()
             return conn
         except sqlite3.DatabaseError as exc:
+            if conn is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.close()
             logger.warning("Corrupt workspace DB at %s (%s); quarantining and reinitializing.", self.db_path, exc)
             self._quarantine_corrupt_db()
             conn = self._connect()
@@ -423,8 +437,22 @@ class WorkspaceStore:
                     except OSError as unlink_exc:
                         logger.debug("Failed removing corrupt DB artifact %s: %s", src, unlink_exc)
 
+    def _heal_index_mirror_if_corrupt(self) -> None:
+        """Self-heal missing or corrupted studio_index.json from SQLite source of truth."""
+        with self._lock:
+            needs_heal = not self.index_path.exists()
+            if not needs_heal:
+                try:
+                    parsed = json.loads(self.index_path.read_text(encoding="utf-8"))
+                    if not isinstance(parsed, dict) or not isinstance(parsed.get("workspaces"), list):
+                        needs_heal = True
+                except (OSError, ValueError, json.JSONDecodeError):
+                    needs_heal = True
+            if needs_heal:
+                self._write_index_mirror()
+
     def _write_index_mirror(self) -> None:
-        """Atomically persist a lightweight JSON index of workspaces for quick inspection."""
+        """Atomically persist a lightweight JSON index of workspaces with 0600 permissions."""
         try:
             rows = self._conn.execute(
                 """
@@ -449,10 +477,32 @@ class WorkspaceStore:
                     for r in rows
                 ],
             }
-            _atomic_write_json(self.index_path, payload)
-        except OSError as exc:
+            _atomic_write_json(self.index_path, payload, mode=0o600)
+        except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
             # Mirror is best-effort; SQLite remains the source of truth.
             logger.debug("Skipping studio index mirror write at %s: %s", self.index_path, exc)
+
+    def verify_integrity(self) -> dict[str, Any]:
+        """Run SQLite integrity check and verify index mirror health."""
+        with self._lock:
+            chk = self._conn.execute("PRAGMA integrity_check(1);").fetchone()
+            db_ok = bool(chk and str(chk[0]).strip().lower() == "ok")
+            mirror_ok = False
+            if self.index_path.exists():
+                try:
+                    parsed = json.loads(self.index_path.read_text(encoding="utf-8"))
+                    mirror_ok = isinstance(parsed, dict) and isinstance(parsed.get("workspaces"), list)
+                except (OSError, ValueError, json.JSONDecodeError):
+                    mirror_ok = False
+            if db_ok and not mirror_ok:
+                self._write_index_mirror()
+                mirror_ok = self.index_path.exists()
+            return {
+                "ok": db_ok and mirror_ok,
+                "db_ok": db_ok,
+                "index_mirror_ok": mirror_ok,
+                "schema_version": SCHEMA_VERSION,
+            }
 
     def _touch_workspace(self, ws_id: str, ts: str | None = None) -> None:
         now = ts or _utc_now_iso()
@@ -478,7 +528,17 @@ class WorkspaceStore:
     # Row deserialization helpers
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _safe_nonneg_int(val: Any, default: int = 0) -> int:
+        if val is None or val == "":
+            return default
+        try:
+            return max(0, int(val))
+        except (TypeError, ValueError):
+            return default
+
     def _row_to_workspace(self, row: sqlite3.Row) -> dict[str, Any]:
+        col_names = set(row.keys())
         rec = WorkspaceRecord(
             id=str(row["id"]),
             name=str(row["name"]),
@@ -489,12 +549,12 @@ class WorkspaceStore:
             is_default=bool(row["is_default"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),
-            sample_count=int(row["sample_count"]) if "sample_count" in row.keys() else 0,
+            sample_count=self._safe_nonneg_int(row["sample_count"]) if "sample_count" in col_names else 0,
             pipeline_run_count=(
-                int(row["pipeline_run_count"]) if "pipeline_run_count" in row.keys() else 0
+                self._safe_nonneg_int(row["pipeline_run_count"]) if "pipeline_run_count" in col_names else 0
             ),
             ai_analysis_count=(
-                int(row["ai_analysis_count"]) if "ai_analysis_count" in row.keys() else 0
+                self._safe_nonneg_int(row["ai_analysis_count"]) if "ai_analysis_count" in col_names else 0
             ),
         )
         return rec.to_dict()
@@ -506,7 +566,7 @@ class WorkspaceStore:
             filename=str(row["filename"]),
             sha256=str(row["sha256"] or ""),
             kind=str(row["kind"] or "apk"),
-            size_bytes=int(row["size_bytes"] or 0),
+            size_bytes=self._safe_nonneg_int(row["size_bytes"]),
             source_path=str(row["source_path"] or ""),
             scan_result=_safe_json_loads(row["scan_result_json"], None),
             inspect_result=_safe_json_loads(row["inspect_result_json"], None),
@@ -529,7 +589,7 @@ class WorkspaceStore:
             filename=str(row["filename"]),
             sha256=str(row["sha256"] or ""),
             kind=str(row["kind"] or "apk"),
-            size_bytes=int(row["size_bytes"] or 0),
+            size_bytes=self._safe_nonneg_int(row["size_bytes"]),
             source_path=str(row["source_path"] or ""),
             notes=str(row["notes"] or ""),
             bookmarks=_normalize_bookmarks(_safe_json_loads(row["bookmarks_json"], [])),
@@ -554,7 +614,7 @@ class WorkspaceStore:
             status=str(row["status"] or "unknown"),
             started_at=str(row["started_at"] or ""),
             finished_at=str(row["finished_at"] or ""),
-            duration_ms=int(row["duration_ms"] or 0),
+            duration_ms=self._safe_nonneg_int(row["duration_ms"]),
             summary=str(row["summary"] or ""),
             error=str(row["error"] or ""),
             stages=_safe_json_loads(row["stages_json"], []),
@@ -575,7 +635,7 @@ class WorkspaceStore:
             title=str(row["title"] or ""),
             summary=str(row["summary"] or ""),
             markdown=str(row["markdown"] or ""),
-            latency_ms=int(row["latency_ms"] or 0),
+            latency_ms=self._safe_nonneg_int(row["latency_ms"]),
             usage=_safe_json_loads(row["usage_json"], {}),
             created_at=str(row["created_at"]),
         )
@@ -806,7 +866,7 @@ class WorkspaceStore:
         )
         sha256 = raw_sha or (existing["sha256"] if existing else "")
         kind = str(sample_dict.get("kind") or (existing["kind"] if existing else "apk"))
-        size_bytes = int(
+        size_bytes = self._safe_nonneg_int(
             sample_dict["size_bytes"]
             if "size_bytes" in sample_dict and sample_dict["size_bytes"] is not None
             else (existing["size_bytes"] if existing else 0)
@@ -1057,7 +1117,7 @@ class WorkspaceStore:
         status = str(run_dict.get("status") or "completed")
         started_at = str(run_dict.get("started_at") or now)
         finished_at = str(run_dict.get("finished_at") or "")
-        duration_ms = int(run_dict.get("duration_ms") or 0)
+        duration_ms = self._safe_nonneg_int(run_dict.get("duration_ms"))
         summary = str(run_dict.get("summary") or "")
         error = str(run_dict.get("error") or "")
         stages = run_dict.get("stages") if isinstance(run_dict.get("stages"), list) else []
@@ -1145,7 +1205,7 @@ class WorkspaceStore:
             clauses.append("sample_id = ?")
             params.append(sample_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        lim = max(1, int(limit))
+        lim = max(1, self._safe_nonneg_int(limit, default=50))
         params.append(lim)
         with self._lock:
             rows = self._conn.execute(
@@ -1182,7 +1242,7 @@ class WorkspaceStore:
         title = str(data.get("title") or "")
         summary = str(data.get("summary") or "")
         markdown = str(data.get("markdown") or "")
-        latency_ms = int(data.get("latency_ms") or 0)
+        latency_ms = self._safe_nonneg_int(data.get("latency_ms"))
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         created_at = str(data.get("created_at") or now)
 

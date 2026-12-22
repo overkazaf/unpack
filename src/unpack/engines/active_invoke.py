@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,16 +45,18 @@ _DIAGNOSTICS_ONLY_BLOCK = (
 
 _ACTIVE_INVOKE_SCRIPT = r"""
 // ════════════════════════════════════════════════════════
-// FART-style Active Method Invocation
+// FART-style Active Method Invocation (Android 8–15 ART)
 //
 // Goal: force the packer to decrypt every method's
 // CodeItem by resolving all classes and methods, then
 // walk the ART runtime to capture the now-decrypted
-// bytecode.
+// bytecode (including erased-magic & vtable DexFile*).
 // ════════════════════════════════════════════════════════
 
 var BATCH_SIZE = 100;
 var BATCH_DELAY_MS = 30;
+var HARVEST_YIELD_EVERY = 250;
+var HARVEST_YIELD_MS = 10;
 var WAIT_BEFORE_HARVEST = ACTIVE_INVOKE_WAIT_PLACEHOLDER;
 
 var stats = {
@@ -63,6 +66,9 @@ var stats = {
     methodsNopSkipped: 0,
     errors: 0
 };
+
+var harvestedDexBases = {};
+var capturedMethodKeys = {};
 
 // ── Framework class filter ──
 
@@ -80,6 +86,58 @@ function isAppClass(name) {
         if (name.indexOf(SKIP_PREFIXES[i]) === 0) return false;
     }
     return true;
+}
+
+// ── DEX Header & Polymorphic DexFile* Validation ──
+
+function isPlausibleDexBase(addr) {
+    try {
+        if (!addr || addr.isNull()) return false;
+        var fileSize = addr.add(32).readU32();
+        if (fileSize < 112 || fileSize > 100 * 1024 * 1024) return false;
+        var headerSize = addr.add(36).readU32();
+        if (headerSize !== 0x70) return false;
+        var endianTag = addr.add(40).readU32();
+        if (endianTag !== 0x12345678 && endianTag !== 0x78563412) return false;
+
+        var magic = addr.readU32();
+        if (magic === 0x0a786564) {
+            return true;
+        }
+
+        // Erased-magic validation: verify core section offsets & bounds
+        var classDefsSize = addr.add(96).readU32();
+        var classDefsOff = addr.add(100).readU32();
+        var stringIdsSize = addr.add(56).readU32();
+        var stringIdsOff = addr.add(60).readU32();
+        if (classDefsSize === 0 || classDefsOff < 0x70 || (classDefsOff & 3) !== 0) return false;
+        if (classDefsOff + classDefsSize * 32 > fileSize) return false;
+        if (stringIdsSize > 0 && (stringIdsOff < 0x70 || stringIdsOff + stringIdsSize * 4 > fileSize)) {
+            return false;
+        }
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function resolveDexBase(candidate) {
+    if (!candidate || candidate.isNull()) return null;
+    if (isPlausibleDexBase(candidate)) return candidate;
+
+    // On Android 10–15, mCookie entries are art::DexFile* C++ objects with
+    // vptr at +0 and begin_ at +pointerSize (or container data_begin_ at +3/+4*pointerSize).
+    var ps = Process.pointerSize;
+    var offsets = [ps, 0, ps * 3, ps * 4];
+    for (var i = 0; i < offsets.length; i++) {
+        try {
+            var ptrField = candidate.add(offsets[i]).readPointer();
+            if (isPlausibleDexBase(ptrField)) {
+                return ptrField;
+            }
+        } catch (e) {}
+    }
+    return null;
 }
 
 // ── Phase 1: Resolve all classes and methods ──
@@ -156,28 +214,23 @@ function resolveAllMethods() {
 }
 
 // ── Phase 2: Harvest CodeItems from ART runtime ──
-//
-// After resolution, walk every loaded DexFile's class/method
-// table and read the now-decrypted CodeItem data directly
-// from memory.
 
 function harvestCodeItems() {
     send({ type: 'status', message: 'Phase 2: harvesting CodeItems from ART memory...' });
 
-    // Find libart.so for ArtMethod struct layout probing
-    var libart = Process.findModuleByName('libart.so');
+    var libart = Process.findModuleByName('libart.so') || Process.findModuleByName('libdexfile.so');
     if (!libart) {
-        send({ type: 'status', message: 'WARNING: libart.so not found, skipping ART walk' });
+        send({ type: 'status', message: 'WARNING: libart.so/libdexfile.so not found, skipping ART walk' });
         return;
     }
 
-    // Strategy: enumerate ClassLoaders, get their DexFile cookies,
-    // and for each DexFile walk the method table to read CodeItems.
+    var dexCount = 0;
+
     Java.enumerateClassLoaders({
         onMatch: function (loader) {
             try {
                 var pathList = loader.pathList;
-                if (!pathList) return;
+                if (!pathList || !pathList.value) return;
                 var dexElements = pathList.value.dexElements.value;
                 for (var i = 0; i < dexElements.length; i++) {
                     var element = dexElements[i];
@@ -195,19 +248,19 @@ function harvestCodeItems() {
                     }
 
                     for (var ci = 0; ci < cookieArr.length; ci++) {
-                        var dexAddr = ptr(cookieArr[ci]);
-                        if (dexAddr.isNull()) continue;
+                        var rawVal = cookieArr[ci];
+                        if (!rawVal) continue;
+                        var candidate = ptr(rawVal.toString());
+                        if (candidate.isNull()) continue;
 
-                        // Validate this is a DEX base
-                        try {
-                            var magic = dexAddr.readU32();
-                            // 0x0a786564 = "dex\n" LE
-                            if (magic !== 0x0a786564) continue;
-                        } catch (e) {
-                            continue;
-                        }
+                        var dexBase = resolveDexBase(candidate);
+                        if (!dexBase) continue;
 
-                        harvestFromDex(dexAddr);
+                        var baseKey = dexBase.toString();
+                        if (harvestedDexBases[baseKey]) continue;
+                        harvestedDexBases[baseKey] = true;
+                        dexCount++;
+                        harvestFromDex(dexBase, dexCount);
                     }
                 }
             } catch (e) {}
@@ -215,14 +268,47 @@ function harvestCodeItems() {
         onComplete: function () {}
     });
 
+    // Fallback: if hidden-API restrictions hid mCookie, scan readable app memory
+    // for standard or erased-magic DEX headers.
+    if (dexCount === 0) {
+        Process.enumerateRanges('r--').forEach(function (range) {
+            if (range.size < 112) return;
+            if (range.file && range.file.path) {
+                var p = range.file.path;
+                if (p.indexOf('/system/') === 0 ||
+                    p.indexOf('/apex/') === 0 ||
+                    p.indexOf('/vendor/') === 0 ||
+                    p.indexOf('/product/') === 0) return;
+            }
+            try {
+                Memory.scan(range.base, range.size, '70 00 00 00 78 56 34 12', {
+                    onMatch: function (sigAddr) {
+                        if (sigAddr.compare(range.base.add(36)) < 0) return;
+                        var dexBase = sigAddr.sub(36);
+                        var baseKey = dexBase.toString();
+                        if (harvestedDexBases[baseKey]) return;
+                        if (isPlausibleDexBase(dexBase)) {
+                            harvestedDexBases[baseKey] = true;
+                            dexCount++;
+                            harvestFromDex(dexBase, dexCount);
+                        }
+                    },
+                    onError: function () {},
+                    onComplete: function () {}
+                });
+            } catch (e) {}
+        });
+    }
+
     send({
         type: 'status',
         message: 'Phase 2 done: captured ' + stats.methodsCaptured +
-                 ' CodeItems, skipped ' + stats.methodsNopSkipped + ' NOP methods'
+                 ' CodeItems across ' + dexCount + ' DEX region(s), skipped ' +
+                 stats.methodsNopSkipped + ' NOP methods'
     });
 }
 
-function harvestFromDex(dexBase) {
+function harvestFromDex(dexBase, dexSeq) {
     try {
         var fileSize = dexBase.add(32).readU32();
         var headerSize = dexBase.add(36).readU32();
@@ -233,133 +319,160 @@ function harvestFromDex(dexBase) {
         var classDefsOff = dexBase.add(100).readU32();
         var methodIdsSize = dexBase.add(88).readU32();
 
-        if (classDefsSize === 0 || classDefsOff === 0) return;
+        if (classDefsSize === 0 || classDefsOff === 0 || classDefsSize > 500000) return;
 
-        // String table for class/method name resolution
         var stringIdsSize = dexBase.add(56).readU32();
         var stringIdsOff = dexBase.add(60).readU32();
         var typeIdsSize = dexBase.add(64).readU32();
         var typeIdsOff = dexBase.add(68).readU32();
         var methodIdsOff = dexBase.add(92).readU32();
 
-        // Walk each ClassDef
+        var ThreadCls = null;
+        try { ThreadCls = Java.use('java.lang.Thread'); } catch (e) {}
+
         for (var c = 0; c < classDefsSize; c++) {
             var cdOff = classDefsOff + c * 32;
             if (cdOff + 32 > fileSize) break;
 
             var classIdx = dexBase.add(cdOff).readU32();
-            var accessFlags = dexBase.add(cdOff + 4).readU32();
             var classDataOff = dexBase.add(cdOff + 24).readU32();
 
-            // Skip interfaces and annotation-only classes
-            if (classDataOff === 0) continue;
-            if (classDataOff >= fileSize) continue;
+            if (classDataOff === 0 || classDataOff >= fileSize) continue;
 
-            // Get class name
             var className = readTypeName(dexBase, typeIdsOff, typeIdsSize,
                                           stringIdsOff, stringIdsSize, classIdx);
-
-            // Parse ClassData (ULEB128 encoded)
-            var pos = classDataOff;
-            var staticFieldsSize = readUleb128(dexBase, pos);
-            pos = staticFieldsSize.nextPos;
-            var instanceFieldsSize = readUleb128(dexBase, pos);
-            pos = instanceFieldsSize.nextPos;
-            var directMethodsSize = readUleb128(dexBase, pos);
-            pos = directMethodsSize.nextPos;
-            var virtualMethodsSize = readUleb128(dexBase, pos);
-            pos = virtualMethodsSize.nextPos;
-
-            // Skip field entries
-            for (var sf = 0; sf < staticFieldsSize.value + instanceFieldsSize.value; sf++) {
-                var f1 = readUleb128(dexBase, pos); pos = f1.nextPos;
-                var f2 = readUleb128(dexBase, pos); pos = f2.nextPos;
+            if (className) {
+                var dotName = className;
+                if (dotName.charAt(0) === 'L' && dotName.charAt(dotName.length - 1) === ';') {
+                    dotName = dotName.slice(1, -1).replace(/\//g, '.');
+                }
+                if (!isAppClass(dotName)) continue;
             }
 
-            // Walk direct + virtual methods
-            var totalMethods = directMethodsSize.value + virtualMethodsSize.value;
-            var methodIdx = 0;
-            for (var m = 0; m < totalMethods; m++) {
-                var methodIdxDiff = readUleb128(dexBase, pos); pos = methodIdxDiff.nextPos;
-                var mAccessFlags = readUleb128(dexBase, pos); pos = mAccessFlags.nextPos;
-                var codeOff = readUleb128(dexBase, pos); pos = codeOff.nextPos;
+            // Parse ClassData (bounded 5-byte ULEB128 encoded)
+            var pos = classDataOff;
+            var staticFieldsSize = readUleb128(dexBase, pos, fileSize);
+            if (!staticFieldsSize.ok) continue;
+            pos = staticFieldsSize.nextPos;
+            var instanceFieldsSize = readUleb128(dexBase, pos, fileSize);
+            if (!instanceFieldsSize.ok) continue;
+            pos = instanceFieldsSize.nextPos;
+            var directMethodsSize = readUleb128(dexBase, pos, fileSize);
+            if (!directMethodsSize.ok) continue;
+            pos = directMethodsSize.nextPos;
+            var virtualMethodsSize = readUleb128(dexBase, pos, fileSize);
+            if (!virtualMethodsSize.ok) continue;
+            pos = virtualMethodsSize.nextPos;
 
-                methodIdx += methodIdxDiff.value;
+            var totalFields = staticFieldsSize.value + instanceFieldsSize.value;
+            if (totalFields > 100000) continue;
+            var fieldAborted = false;
+            for (var sf = 0; sf < totalFields; sf++) {
+                var f1 = readUleb128(dexBase, pos, fileSize);
+                if (!f1.ok) { fieldAborted = true; break; }
+                pos = f1.nextPos;
+                var f2 = readUleb128(dexBase, pos, fileSize);
+                if (!f2.ok) { fieldAborted = true; break; }
+                pos = f2.nextPos;
+            }
+            if (fieldAborted) continue;
 
-                if (codeOff.value === 0) continue;
-                if (codeOff.value >= fileSize) continue;
+            var sets = [directMethodsSize.value, virtualMethodsSize.value];
+            for (var sIdx = 0; sIdx < sets.length; sIdx++) {
+                var countInSet = sets[sIdx];
+                if (countInSet > 100000) break;
+                var methodIdx = 0;
+                for (var m = 0; m < countInSet; m++) {
+                    var methodIdxDiff = readUleb128(dexBase, pos, fileSize);
+                    if (!methodIdxDiff.ok) break;
+                    pos = methodIdxDiff.nextPos;
+                    var mAccessFlags = readUleb128(dexBase, pos, fileSize);
+                    if (!mAccessFlags.ok) break;
+                    pos = mAccessFlags.nextPos;
+                    var codeOff = readUleb128(dexBase, pos, fileSize);
+                    if (!codeOff.ok) break;
+                    pos = codeOff.nextPos;
 
-                // Read CodeItem
-                var ciBase = dexBase.add(codeOff.value);
-                var registersSize, insSize, outsSize, triesSize, insnsSize;
-                try {
-                    registersSize = ciBase.readU16();
-                    insSize = ciBase.add(2).readU16();
-                    outsSize = ciBase.add(4).readU16();
-                    triesSize = ciBase.add(6).readU16();
-                    // debug_info_off at +8 (4 bytes)
-                    insnsSize = ciBase.add(12).readU32();
-                } catch (e) {
-                    continue;
-                }
+                    methodIdx += methodIdxDiff.value;
 
-                if (insnsSize === 0) continue;
+                    if (codeOff.value === 0 || codeOff.value + 16 > fileSize) continue;
 
-                var insnsBytes = insnsSize * 2;
-                if (insnsBytes > 1024 * 1024) continue; // skip absurdly large
+                    var dedupKey = dexBase.toString() + ':' + methodIdx + ':' + codeOff.value;
+                    if (capturedMethodKeys[dedupKey]) continue;
 
-                // Check if instructions are all NOP (still encrypted)
-                var insnsPtr = ciBase.add(16);
-                var isNop = true;
-                var checkLen = Math.min(insnsBytes, 64);
-                try {
-                    var sample = insnsPtr.readByteArray(checkLen);
-                    var arr = new Uint8Array(sample);
-                    for (var b = 0; b < arr.length; b++) {
-                        if (arr[b] !== 0) { isNop = false; break; }
+                    var ciBase = dexBase.add(codeOff.value);
+                    var registersSize, insSize, outsSize, insnsSize;
+                    try {
+                        registersSize = ciBase.readU16();
+                        insSize = ciBase.add(2).readU16();
+                        outsSize = ciBase.add(4).readU16();
+                        insnsSize = ciBase.add(12).readU32();
+                    } catch (e) {
+                        continue;
                     }
-                } catch (e) {
-                    continue;
-                }
 
-                if (isNop && insnsSize > 1) {
-                    stats.methodsNopSkipped++;
-                    continue;
-                }
+                    if (insnsSize === 0) continue;
 
-                // Get method name
-                var methodName = readMethodName(dexBase, methodIdsOff, methodIdsSize,
-                                                 stringIdsOff, stringIdsSize, methodIdx);
+                    var insnsBytes = insnsSize * 2;
+                    if (insnsBytes > 1024 * 1024) continue;
 
-                // Capture the real bytecode
-                try {
-                    var insnsBuf = insnsPtr.readByteArray(insnsBytes);
-                    stats.methodsCaptured++;
+                    var insnsPtr = ciBase.add(16);
+                    var isNop = true;
+                    var checkLen = Math.min(insnsBytes, 64);
+                    try {
+                        var sample = insnsPtr.readByteArray(checkLen);
+                        if (!sample) continue;
+                        var arr = new Uint8Array(sample);
+                        for (var b = 0; b < arr.length; b++) {
+                            if (arr[b] !== 0) { isNop = false; break; }
+                        }
+                    } catch (e) {
+                        continue;
+                    }
 
-                    send({
-                        type: 'code_item',
-                        class_name: className || ('class_' + classIdx),
-                        method_name: methodName || ('method_' + methodIdx),
-                        method_idx: methodIdx,
-                        code_off: codeOff.value,
-                        insns_size: insnsSize,
-                        registers_size: registersSize,
-                        ins_size: insSize,
-                        outs_size: outsSize,
-                    }, insnsBuf);
+                    if (isNop && insnsSize > 1) {
+                        stats.methodsNopSkipped++;
+                        continue;
+                    }
 
-                } catch (e) {
-                    stats.errors++;
-                }
+                    var methodName = readMethodName(dexBase, methodIdsOff, methodIdsSize,
+                                                     stringIdsOff, stringIdsSize, methodIdx);
 
-                // Yield periodically
-                if (stats.methodsCaptured % 500 === 0) {
-                    send({
-                        type: 'progress',
-                        phase: 'harvest',
-                        captured: stats.methodsCaptured,
-                        nopSkipped: stats.methodsNopSkipped
-                    });
+                    try {
+                        var insnsBuf = insnsPtr.readByteArray(insnsBytes);
+                        if (!insnsBuf) continue;
+                        capturedMethodKeys[dedupKey] = true;
+                        stats.methodsCaptured++;
+
+                        send({
+                            type: 'code_item',
+                            dex_seq: dexSeq,
+                            class_name: className || ('class_' + classIdx),
+                            method_name: methodName || ('method_' + methodIdx),
+                            method_idx: methodIdx,
+                            code_off: codeOff.value,
+                            insns_size: insnsSize,
+                            registers_size: registersSize,
+                            ins_size: insSize,
+                            outs_size: outsSize,
+                        }, insnsBuf);
+                    } catch (e) {
+                        stats.errors++;
+                    }
+
+                    if (stats.methodsCaptured > 0 && (stats.methodsCaptured % HARVEST_YIELD_EVERY) === 0) {
+                        if (ThreadCls) {
+                            try { ThreadCls.sleep(HARVEST_YIELD_MS); } catch (e) {}
+                        }
+                        if ((stats.methodsCaptured % 500) === 0) {
+                            send({
+                                type: 'progress',
+                                phase: 'harvest',
+                                captured: stats.methodsCaptured,
+                                nopSkipped: stats.methodsNopSkipped
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -369,21 +482,29 @@ function harvestFromDex(dexBase) {
 }
 
 
-// ── ULEB128 reader ──
+// ── Bounded 5-byte ULEB128 reader ──
 
-function readUleb128(base, offset) {
+function readUleb128(base, offset, limit) {
     var result = 0;
     var shift = 0;
     var pos = offset;
-    while (true) {
+    for (var step = 0; step < 5; step++) {
+        if (limit && pos >= limit) {
+            return { value: 0, nextPos: pos, ok: false };
+        }
         var b;
-        try { b = base.add(pos).readU8(); } catch (e) { break; }
+        try { b = base.add(pos).readU8(); } catch (e) {
+            return { value: 0, nextPos: pos, ok: false };
+        }
         pos++;
-        result |= (b & 0x7F) << shift;
-        if ((b & 0x80) === 0) break;
+        result = (result | ((b & 0x7f) << shift)) >>> 0;
+        if ((b & 0x80) === 0) {
+            return { value: result, nextPos: pos, ok: true };
+        }
         shift += 7;
     }
-    return { value: result, nextPos: pos };
+    // 5th byte still had continuation bit set -> malformed ULEB128
+    return { value: 0, nextPos: pos, ok: false };
 }
 
 // ── String table helpers ──
@@ -392,8 +513,8 @@ function readStringByIdx(dexBase, stringIdsOff, stringIdsSize, idx) {
     if (idx >= stringIdsSize) return null;
     try {
         var strDataOff = dexBase.add(stringIdsOff + idx * 4).readU32();
-        // Skip MUTF-8 size (ULEB128)
-        var r = readUleb128(dexBase, strDataOff);
+        var r = readUleb128(dexBase, strDataOff, 0);
+        if (!r.ok) return null;
         var strStart = dexBase.add(r.nextPos);
         return strStart.readUtf8String();
     } catch (e) {
@@ -414,7 +535,6 @@ function readTypeName(dexBase, typeIdsOff, typeIdsSize, stringIdsOff, stringIdsS
 function readMethodName(dexBase, methodIdsOff, methodIdsSize, stringIdsOff, stringIdsSize, methodIdx) {
     if (methodIdx >= methodIdsSize) return null;
     try {
-        // method_id: u16 class_idx, u16 proto_idx, u32 name_idx
         var nameIdx = dexBase.add(methodIdsOff + methodIdx * 8 + 4).readU32();
         return readStringByIdx(dexBase, stringIdsOff, stringIdsSize, nameIdx);
     } catch (e) {
@@ -537,6 +657,7 @@ class ActiveInvoker:
         output_dir.mkdir(parents=True, exist_ok=True)
         code_items: list[dict] = []
         process_alive = True
+        done_event = threading.Event()
 
         def on_message(message, data):
             nonlocal process_alive
@@ -546,6 +667,7 @@ class ActiveInvoker:
 
                 if msg_type == "code_item" and data:
                     code_items.append({
+                        "dex_seq": int(payload.get("dex_seq", 1)),
                         "class_name": payload.get("class_name", ""),
                         "method_name": payload.get("method_name", ""),
                         "method_idx": payload.get("method_idx", 0),
@@ -562,9 +684,11 @@ class ActiveInvoker:
                     result.methods_resolved = payload.get("methodsResolved", 0)
                     result.methods_captured = payload.get("methodsCaptured", 0)
                     result.methods_nop_skipped = payload.get("methodsNopSkipped", 0)
+                    done_event.set()
 
             elif message["type"] == "error":
                 process_alive = False
+                done_event.set()
 
         from unpack.utils.adb import get_device_serial as _get_serial
 
@@ -585,9 +709,9 @@ class ActiveInvoker:
             )
             result.frida_mode_used = guard_handle.mode_used
 
-            # Total wait: resolve time + harvest delay + buffer
-            total_wait = self._wait_seconds + self._harvest_delay + 5
-            time.sleep(total_wait)
+            # Total wait cap: resolve time + harvest delay + buffer, exiting early on done/error
+            total_wait = max(0.05, float(self._wait_seconds + self._harvest_delay + 5))
+            done_event.wait(timeout=total_wait)
 
             result.diagnostics = list(guard_handle.diagnostics)
             guard_handle.write_diagnostics(output_dir)
@@ -615,27 +739,35 @@ class ActiveInvoker:
                     "decrypt mechanism."
                 )
 
-        # Save captured CodeItems as JSON for the merge step
+        # Save captured CodeItems as JSON for the merge step (collision-safe across multi-DEX)
         if code_items:
             manifest = []
-            for ci in code_items:
+            used_filenames: set[str] = set()
+            for seq_num, ci in enumerate(code_items):
+                method_idx = int(ci["method_idx"])
+                base_name = f"codeitem_{method_idx:06d}.bin"
+                if base_name in used_filenames:
+                    dex_seq = int(ci.get("dex_seq", 1))
+                    base_name = f"codeitem_d{dex_seq:02d}_{method_idx:06d}_{seq_num:04d}.bin"
+                used_filenames.add(base_name)
                 manifest.append({
                     "class_name": ci["class_name"],
                     "method_name": ci["method_name"],
-                    "method_idx": ci["method_idx"],
+                    "method_idx": method_idx,
                     "code_off": ci["code_off"],
                     "insns_size": ci["insns_size"],
                     "registers_size": ci["registers_size"],
                     "ins_size": ci["ins_size"],
                     "outs_size": ci["outs_size"],
-                    "insns_file": f"codeitem_{ci['method_idx']:06d}.bin",
+                    "insns_file": base_name,
                 })
-                bin_path = output_dir / f"codeitem_{ci['method_idx']:06d}.bin"
+                bin_path = output_dir / base_name
                 bin_path.write_bytes(ci["insns"])
 
             manifest_path = output_dir / "codeitems_manifest.json"
             manifest_path.write_text(
-                json.dumps(manifest, indent=2, ensure_ascii=False)
+                json.dumps(manifest, indent=2, ensure_ascii=False),
+                encoding="utf-8",
             )
 
         return result

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 import uuid
 import zipfile
@@ -17,10 +18,11 @@ from unpack.studio.schemas import (
     parse_bool,
     validate_dex_names,
 )
-from unpack.studio.security import safe_filename
+from unpack.studio.security import safe_content_disposition, safe_filename
 from unpack.studio.services.analysis import (
     repair_dex_with_diff,
     scan_apk_rich,
+    validate_parseable_dex_bytes,
     verify_dex_rich,
 )
 from unpack.studio.services.reporting import render_commercial_report
@@ -92,7 +94,8 @@ def api_v1_sample_repair(sample_id: str):
         if out_p and out_p.exists():
             repaired_files.append(out_p)
 
-    zip_path = run_dir / f"{Path(sample['name']).stem}_repaired_dex.zip"
+    zip_name = safe_filename(f"{Path(sample['name']).stem}_repaired_dex.zip", "repaired_dex.zip")
+    zip_path = run_dir / zip_name
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for rf in repaired_files:
             zf.write(rf, arcname=rf.name)
@@ -205,9 +208,15 @@ def api_v1_sample_export_fart(sample_id: str):
 
     exporter = FartExporter()
     exported = []
+    parse_errors: list[str] = []
     total_methods = 0
     for p in extracted:
-        res = exporter.export(p, out_dir)
+        try:
+            validate_parseable_dex_bytes(p.read_bytes(), name=p.name)
+            res = exporter.export(p, out_dir)
+        except Exception as exc:
+            parse_errors.append(f"{p.name}: {exc}")
+            continue
         total_methods += res.method_count
         exported.append(
             {
@@ -218,7 +227,18 @@ def api_v1_sample_export_fart(sample_id: str):
             }
         )
 
-    zip_path = run_dir / f"{Path(sample['name']).stem}_fart_export.zip"
+    if not exported:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        detail = parse_errors[0] if parse_errors else "unparseable DEX"
+        return api_error(
+            f"Cannot export FART methods from malformed or encrypted DEX ({detail})",
+            "INVALID_DEX",
+            422,
+            hint="Run Repair & Verify Lab or Live Device Dump before exporting FART method bodies.",
+        )
+
+    zip_name = safe_filename(f"{Path(sample['name']).stem}_fart_export.zip", "fart_export.zip")
+    zip_path = run_dir / zip_name
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in sorted(out_dir.iterdir()):
             if f.is_file():
@@ -266,8 +286,9 @@ def api_v1_report(sample_id: str):
 
     resp = Response(content, mimetype=mime)
     if download:
-        dl_name = safe_filename(f"{Path(sample['name']).stem}_audit_{lang}.{ext}", f"audit.{ext}")
-        resp.headers["Content-Disposition"] = f'attachment; filename="{dl_name}"'
+        resp.headers["Content-Disposition"] = safe_content_disposition(
+            f"{Path(sample['name']).stem}_audit_{lang}.{ext}", f"audit.{ext}"
+        )
     return resp
 
 
@@ -277,9 +298,12 @@ def api_v1_artifact_download(token: str):
     meta = ctx.get_artifact(token)
     if meta is None or not Path(meta["path"]).exists():
         return api_error("Artifact not found", "NOT_FOUND", 404)
-    return send_file(
+    dl_name = safe_filename(meta.get("name"), "artifact.bin")
+    resp = send_file(
         meta["path"],
         mimetype=meta["mimetype"],
         as_attachment=True,
-        download_name=meta["name"],
+        download_name=dl_name,
     )
+    resp.headers["Content-Disposition"] = safe_content_disposition(dl_name, "artifact.bin")
+    return resp

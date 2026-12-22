@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 
 import typer
 
@@ -14,6 +15,7 @@ from unpack.cli.format import (
     C_DIM,
     C_OK,
     C_WARN,
+    g_check,
     print_inspect_apk,
     print_repair_summary,
     print_scan_result,
@@ -57,7 +59,7 @@ def _render_offline_pipeline(
         elif event == "extract_done":
             extracted = payload.get("extracted") or []
             if extracted:
-                con.print(f"  [{C_OK}]✓[/] {safe(t('pipe.offline_exec.extracted', lang, count=len(extracted)))}")
+                con.print(f"  [{C_OK}]{g_check()}[/] {safe(t('pipe.offline_exec.extracted', lang, count=len(extracted)))}")
             else:
                 con.print(f"  [{C_WARN}]![/] {safe(t('pipe.offline_exec.no_dex', lang))}")
         elif event == "repair_done":
@@ -75,7 +77,7 @@ def _render_offline_pipeline(
         elif event == "repack_done":
             rep_path = payload.get("repacked_path")
             if rep_path:
-                con.print(f"  [{C_OK}]✓[/] {safe(rep_path)}")
+                con.print(f"  [{C_OK}]{g_check()}[/] {safe(rep_path)}")
         elif event == "report_done":
             audit = payload["audit"]
             html_dest = payload["report_html"]
@@ -118,11 +120,11 @@ def pipeline(
         typer.Option("--output", "-o", help="Output directory for pipeline artifacts"),
     ] = Path("./unpacked"),
     device: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--device", "-d", help="ADB device serial (device modes)"),
     ] = None,
     engine: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--engine", "-e", help="Force engine: frida | ebpf | memory"),
     ] = None,
     timeout: Annotated[
@@ -142,7 +144,7 @@ def pipeline(
         typer.Option("--repack", help="Repack analyzable APK at the end (offline mode)"),
     ] = False,
     report_html: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--report-html", help="Path to write HTML audit report"),
     ] = None,
     explain: Annotated[
@@ -162,35 +164,59 @@ def pipeline(
         typer.Option("--format", "-F", help="Output format: table | json"),
     ] = "table",
     output_json: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--json", "-j", help="Save blueprint as JSON (use - for stdout)"),
     ] = None,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--lang", "-L", help="Display/report language: en | zh | auto"),
     ] = None,
 ) -> None:
     """Guided Pipeline Planner & Runner: live preflight blueprint + zero-device offline or device execution."""
     eff = common.apply_lang(lang)
-    json_stdout = fmt.strip().lower() == "json" or (output_json is not None and str(output_json) == "-")
+    fmt_l = fmt.strip().lower()
+    if fmt_l not in ("table", "json"):
+        common.fail_error(
+            f"Unsupported format: {fmt}",
+            hint="Use --format table | json",
+            error_code="INVALID_FORMAT",
+        )
+    json_stdout = fmt_l == "json" or (output_json is not None and str(output_json) == "-")
     if not apk.exists():
         common.fail_missing("APK", apk, json_stdout=json_stdout)
-
-    with common.spinner(t("cli.spinner.pipeline", eff), enabled=not json_stdout):
-        plan = build_pipeline_plan(
-            apk,
-            output=output,
-            device=device,
-            engine=engine,
-            timeout=timeout,
-            deep=deep,
-            skip_repair=skip_repair,
-            repack=repack,
-            report_html=report_html,
-            mode=mode,
-            check_devices=not no_devices,
-            lang=eff,
+    if apk.is_dir():
+        common.fail_error(
+            t("err.expected_file", eff, path=apk),
+            json_stdout=json_stdout,
+            hint=t("err.expected_file_hint", eff, path=apk),
+            error_code="EXPECTED_FILE",
         )
+    if not zipfile.is_zipfile(apk):
+        common.fail_error(
+            t("err.corrupt_apk", eff, path=apk),
+            json_stdout=json_stdout,
+            hint=t("err.corrupt_apk_hint", eff, path=apk),
+            error_code="INVALID_APK",
+        )
+
+    try:
+        with common.spinner(t("cli.spinner.pipeline", eff), enabled=not json_stdout):
+            plan = build_pipeline_plan(
+                apk,
+                output=output,
+                device=device,
+                engine=engine,
+                timeout=timeout,
+                deep=deep,
+                skip_repair=skip_repair,
+                repack=repack,
+                report_html=report_html,
+                mode=mode,
+                check_devices=not no_devices,
+                lang=eff,
+            )
+    except Exception as exc:
+        common.handle_cli_exception(exc, target=apk, json_stdout=json_stdout)
 
     if json_stdout:
         print(json.dumps(plan, indent=2, ensure_ascii=False))
@@ -199,31 +225,35 @@ def pipeline(
     render_pipeline_blueprint(common.console, plan, lang=eff)
 
     if output_json:
-        output_json.write_text(json.dumps(plan, indent=2, ensure_ascii=False))
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
 
     if execute and not explain:
-        if plan["mode"] == "offline":
-            _render_offline_pipeline(
-                apk,
-                output=output,
-                skip_repair=skip_repair,
-                repack=repack,
-                report_html=report_html,
-                lang=eff,
-            )
-        else:
-            dump(
-                apk=apk,
-                output=output,
-                device=device,
-                engine=engine,
-                timeout=timeout,
-                deep=deep or plan["mode"] == "deep",
-                skip_repair=skip_repair,
-                no_anti_detect=False,
-                report_html=report_html,
-                explain=False,
-                no_devices=no_devices,
-                lang=eff,
-            )
+        try:
+            if plan["mode"] == "offline":
+                _render_offline_pipeline(
+                    apk,
+                    output=output,
+                    skip_repair=skip_repair,
+                    repack=repack,
+                    report_html=report_html,
+                    lang=eff,
+                )
+            else:
+                dump(
+                    apk=apk,
+                    output=output,
+                    device=device,
+                    engine=engine,
+                    timeout=timeout,
+                    deep=deep or plan["mode"] == "deep",
+                    skip_repair=skip_repair,
+                    no_anti_detect=False,
+                    report_html=report_html,
+                    explain=False,
+                    no_devices=no_devices,
+                    lang=eff,
+                )
+        except Exception as exc:
+            common.handle_cli_exception(exc, target=apk, json_stdout=False)

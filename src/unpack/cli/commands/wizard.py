@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any
 
 import typer
 
@@ -18,6 +19,9 @@ from unpack.cli.format import (
     C_OK,
     C_WARN,
     format_bytes,
+    g_bullet,
+    g_check,
+    g_info,
     print_inspect_apk,
     print_inspect_dex,
     print_repair_summary,
@@ -118,6 +122,7 @@ def _build_guide_plan(
         cmds = [
             f"unpack scan {target} -v{lf}",
             f"unpack inspect {target} --permissions{lf}",
+            f"unpack ioc {target}{lf}",
             f"unpack report {target} -F html -o audit.html{lf}",
         ]
         return stages, cmds
@@ -125,22 +130,22 @@ def _build_guide_plan(
     if scenario == "dex":
         stages = [
             {
-                "stage": "1. DEX Overview & Classes" if lang == "en" else "1. DEX 概览与类目录浏览",
-                "purpose": "Inspect DEX header, class/method counts & NOP health" if lang == "en" else "查看 DEX 文件头、类与方法数量以及 NOP 抽取健康度",
+                "stage": t("guide.dex.stage1.title", lang),
+                "purpose": t("guide.dex.stage1.desc", lang),
                 "prereq": t("pipe.stage.scan.prereq", lang),
                 "output": "Classes & health table",
             },
             {
-                "stage": "2. Method & Dalvik Disassembly" if lang == "en" else "2. 方法列表与 Dalvik 反汇编",
-                "purpose": "Drill into a target class and disassemble Dalvik instructions" if lang == "en" else "展开指定类的方法清单，并对目标方法进行 Dalvik 字节码反汇编",
+                "stage": t("guide.dex.stage2.title", lang),
+                "purpose": t("guide.dex.stage2.desc", lang),
                 "prereq": t("pipe.stage.scan.prereq", lang),
                 "output": "Instruction listing",
             },
         ]
         cmds = [
             f"unpack inspect {target} --classes{lf}",
-            f"unpack inspect {target} --methods com.example.MainActivity{lf}",
-            f"unpack inspect {target} --disasm com.example.MainActivity::onCreate{lf}",
+            f"unpack disasm {target} --class com.example.MainActivity{lf}",
+            f"unpack disasm {target} com.example.MainActivity::onCreate{lf}",
         ]
         return stages, cmds
 
@@ -196,9 +201,9 @@ def _build_guide_plan(
     # web
     stages = [
         {
-            "stage": "1. Launch Unpack Studio" if lang == "en" else "1. 启动 Unpack Studio 本地服务",
+            "stage": t("guide.web.stage1.title", lang),
             "purpose": t("guide.goal.web.desc", lang),
-            "prereq": "Python Flask (`pip install -e '.[web]'`)" if lang == "en" else "需安装 Flask（`pip install -e '.[web]'`）",
+            "prereq": t("guide.web.stage1.prereq", lang),
             "output": "http://127.0.0.1:8080",
         }
     ]
@@ -213,20 +218,26 @@ def _run_guide(
     non_interactive: bool = False,
     execute: bool = False,
     no_devices: bool = False,
+    output_json: Path | None = None,
     lang: str | None = None,
 ) -> None:
     eff = common.apply_lang(lang)
-    common.console.print()
-    render_header(
-        common.console,
-        t("guide.title", eff),
-        subtitle=t("guide.subtitle", eff),
-        meta=f"v{__version__}",
-    )
+    json_stdout = output_json is not None and str(output_json) == "-"
+    if json_stdout:
+        non_interactive = True
+
+    if not json_stdout:
+        common.console.print()
+        render_header(
+            common.console,
+            t("guide.title", eff),
+            subtitle=t("guide.subtitle", eff),
+            meta=f"v{__version__}",
+        )
+        render_wizard_step(common.console, 1, 5, t("guide.step1.title", eff), t("guide.step1.sub", eff), lang=eff)
 
     # ── Step 1: Environment Readiness Check ──
-    render_wizard_step(common.console, 1, 5, t("guide.step1.title", eff), t("guide.step1.sub", eff), lang=eff)
-    with common.spinner(t("cli.spinner.doctor", eff)):
+    with common.spinner(t("cli.spinner.doctor", eff), enabled=not json_stdout):
         doc = common.run_doctor_dict(check_devices=not no_devices)
     checks = doc.get("checks") or []
     passed = sum(1 for c in checks if str(c.get("status", "")).lower() == "pass")
@@ -236,45 +247,46 @@ def _run_guide(
     rooted = sum(1 for d in devices if d.get("rooted") or d.get("root"))
     ready_engines = [str(e["name"]) for e in (doc.get("engines") or []) if e.get("available")]
 
-    if devices:
-        dev_summary = f"[{C_OK}]{safe(t('guide.env.device_ready', eff, count=len(devices), rooted=rooted, engines=', '.join(ready_engines) or 'none'))}[/]"
-    else:
-        dev_summary = f"[{C_WARN}]{safe(t('guide.env.device_none', eff))}[/]"
+    if not json_stdout:
+        if devices:
+            dev_summary = f"[{C_OK}]{safe(t('guide.env.device_ready', eff, count=len(devices), rooted=rooted, engines=', '.join(ready_engines) or 'none'))}[/]"
+        else:
+            dev_summary = f"[{C_WARN}]{safe(t('guide.env.device_none', eff))}[/]"
 
-    render_kv_card(
-        common.console,
-        t("fmt.title.doctor", eff),
-        [
-            (t("guide.env.offline_label", eff), f"[{C_OK}]{safe(t('guide.env.offline_ready', eff))}[/]"),
-            (t("guide.env.device_label", eff), dev_summary),
-            (t("guide.env.checks_summary", eff), t("guide.env.checks_detail", eff, passed=passed, warn=warned, fail=failed)),
-        ],
-        border_style=C_INFO,
-        title_style=f"bold {C_INFO}",
-    )
-
-    # ── Step 2: Goal Picker ──
-    render_wizard_step(common.console, 2, 5, t("guide.step2.title", eff), t("guide.step2.sub", eff), lang=eff)
-    goal_rows = []
-    for idx, key in enumerate(_GUIDE_SCENARIOS, start=1):
-        goal_rows.append(
+        render_kv_card(
+            common.console,
+            t("fmt.title.doctor", eff),
             [
-                f"[{C_INFO}]{idx}[/]",
-                f"[{C_LABEL}]{safe(t(f'guide.goal.{key}.name', eff))}[/] [{C_DIM}]({key})[/]",
-                f"[{C_OK if key in ('audit', 'dex', 'repair') else C_ACCENT}]{safe(t(f'guide.goal.{key}.tag', eff))}[/]",
-                safe(t(f"guide.goal.{key}.desc", eff)),
-            ]
+                (t("guide.env.offline_label", eff), f"[{C_OK}]{safe(t('guide.env.offline_ready', eff))}[/]"),
+                (t("guide.env.device_label", eff), dev_summary),
+                (t("guide.env.checks_summary", eff), t("guide.env.checks_detail", eff, passed=passed, warn=warned, fail=failed)),
+            ],
+            border_style=C_INFO,
+            title_style=f"bold {C_INFO}",
         )
-    render_table(
-        common.console,
-        [
-            (t("guide.col.num", eff), {"width": 3, "justify": "right"}),
-            (t("guide.col.goal", eff), {}),
-            (t("guide.col.mode", eff), {"width": 18}),
-            (t("guide.col.what", eff), {}),
-        ],
-        goal_rows,
-    )
+
+        # ── Step 2: Goal Picker ──
+        render_wizard_step(common.console, 2, 5, t("guide.step2.title", eff), t("guide.step2.sub", eff), lang=eff)
+        goal_rows = []
+        for idx, key in enumerate(_GUIDE_SCENARIOS, start=1):
+            goal_rows.append(
+                [
+                    f"[{C_INFO}]{idx}[/]",
+                    f"[{C_LABEL}]{safe(t(f'guide.goal.{key}.name', eff))}[/] [{C_DIM}]({key})[/]",
+                    f"[{C_OK if key in ('audit', 'dex', 'repair') else C_ACCENT}]{safe(t(f'guide.goal.{key}.tag', eff))}[/]",
+                    safe(t(f"guide.goal.{key}.desc", eff)),
+                ]
+            )
+        render_table(
+            common.console,
+            [
+                (t("guide.col.num", eff), {"width": 3, "justify": "right"}),
+                (t("guide.col.goal", eff), {}),
+                (t("guide.col.mode", eff), {"width": 18}),
+                (t("guide.col.what", eff), {}),
+            ],
+            goal_rows,
+        )
 
     chosen_scenario: str
     if scenario:
@@ -285,8 +297,10 @@ def _run_guide(
             chosen_scenario = norm_s
         else:
             common.fail_error(
-                f"Unknown scenario: {scenario}",
-                hint=f"Valid scenarios: {', '.join(_GUIDE_SCENARIOS)}",
+                t("err.unknown_scenario", eff, scenario=scenario),
+                json_stdout=json_stdout,
+                hint=t("err.valid_scenarios", eff, valid=", ".join(_GUIDE_SCENARIOS)),
+                error_code="INVALID_SCENARIO",
             )
     elif non_interactive:
         chosen_scenario = "audit"
@@ -300,35 +314,37 @@ def _run_guide(
             chosen_scenario = "audit"
 
     # ── Step 3: Target Selection ──
-    render_wizard_step(common.console, 3, 5, t("guide.step3.title", eff), t("guide.step3.sub", eff), lang=eff)
+    if not json_stdout:
+        render_wizard_step(common.console, 3, 5, t("guide.step3.title", eff), t("guide.step3.sub", eff), lang=eff)
     chosen_target: Path
     if chosen_scenario == "web":
         chosen_target = Path("http://127.0.0.1:8080")
     else:
         discovered = _discover_local_samples(chosen_scenario)
-        if discovered:
-            s_rows = [
-                [
-                    f"[{C_INFO}]{idx}[/]",
-                    f"[path]{safe(item['path'])}[/]",
-                    safe(item["type"]),
-                    format_bytes(item["size"]),
+        if not json_stdout:
+            if discovered:
+                s_rows = [
+                    [
+                        f"[{C_INFO}]{idx}[/]",
+                        f"[path]{safe(item['path'])}[/]",
+                        safe(item["type"]),
+                        format_bytes(item["size"]),
+                    ]
+                    for idx, item in enumerate(discovered, start=1)
                 ]
-                for idx, item in enumerate(discovered, start=1)
-            ]
-            render_table(
-                common.console,
-                [
-                    (t("guide.col.num", eff), {"width": 3, "justify": "right"}),
-                    (t("guide.col.sample", eff), {}),
-                    (t("guide.col.type", eff), {"width": 8}),
-                    (t("guide.col.size", eff), {"justify": "right"}),
-                ],
-                s_rows,
-                title=t("guide.discovered_title", eff, count=len(discovered)),
-            )
-        else:
-            common.console.print(f"  [{C_DIM}]{safe(t('guide.no_local_targets', eff))}[/]")
+                render_table(
+                    common.console,
+                    [
+                        (t("guide.col.num", eff), {"width": 3, "justify": "right"}),
+                        (t("guide.col.sample", eff), {}),
+                        (t("guide.col.type", eff), {"width": 8}),
+                        (t("guide.col.size", eff), {"justify": "right"}),
+                    ],
+                    s_rows,
+                    title=t("guide.discovered_title", eff, count=len(discovered)),
+                )
+            else:
+                common.console.print(f"  [{C_DIM}]{safe(t('guide.no_local_targets', eff))}[/]")
 
         default_placeholder = Path("./unpacked") if chosen_scenario == "repair" else Path("sample.apk")
         if target is not None:
@@ -343,23 +359,23 @@ def _run_guide(
             else:
                 chosen_target = Path(raw_t)
 
-        common.console.print(f"  [{C_OK}]▸[/] {safe(t('guide.selected_target', eff, target=chosen_target))}")
-        if chosen_target.exists() and chosen_target.is_file() and chosen_target.suffix.lower() == ".apk":
-            try:
-                from unpack.core.scanner import PackerScanner
+        if not json_stdout:
+            common.console.print(f"  [{C_OK}]{g_bullet()}[/] {safe(t('guide.selected_target', eff, target=chosen_target))}")
+            if chosen_target.exists() and chosen_target.is_file() and chosen_target.suffix.lower() == ".apk":
+                try:
+                    from unpack.core.scanner import PackerScanner
 
-                preview = PackerScanner().scan(chosen_target, verbose=False)
-                if preview.packer_name:
-                    common.console.print(
-                        f"  [{C_INFO}]ℹ[/] {safe(t('guide.preview_packer', eff, packer=preview.packer_name, level=preview.protection_level.value, conf=preview.confidence))}"
-                    )
-                else:
-                    common.console.print(f"  [{C_DIM}]ℹ {safe(t('guide.preview_clean', eff))}[/]")
-            except Exception as exc:
-                logger.debug("Quick scan preview failed for %s: %s", chosen_target, exc)
+                    preview = PackerScanner().scan(chosen_target, verbose=False)
+                    if preview.packer_name:
+                        common.console.print(
+                            f"  [{C_INFO}]{g_info()}[/] {safe(t('guide.preview_packer', eff, packer=preview.packer_name, level=preview.protection_level.value, conf=preview.confidence))}"
+                        )
+                    else:
+                        common.console.print(f"  [{C_DIM}]{g_info()} {safe(t('guide.preview_clean', eff))}[/]")
+                except Exception as exc:
+                    logger.debug("Quick scan preview failed for %s: %s", chosen_target, exc)
 
     # ── Step 4: Plain-Language Execution Plan Preview ──
-    render_wizard_step(common.console, 4, 5, t("guide.step4.title", eff), t("guide.step4.sub", eff), lang=eff)
     plan_stages, plan_cmds = _build_guide_plan(
         chosen_scenario,
         chosen_target,
@@ -367,6 +383,28 @@ def _run_guide(
         has_device=bool(devices),
     )
     goal_name = t(f"guide.goal.{chosen_scenario}.name", eff)
+
+    guide_payload = {
+        "scenario": chosen_scenario,
+        "goal_name": goal_name,
+        "target": str(chosen_target),
+        "environment": {
+            "overall_status": doc.get("overall_status", "ok"),
+            "checks_passed": passed,
+            "checks_warn": warned,
+            "checks_fail": failed,
+            "device_count": len(devices),
+            "rooted_count": rooted,
+            "ready_engines": ready_engines,
+        },
+        "stages": plan_stages,
+        "commands": plan_cmds,
+    }
+    if json_stdout:
+        print(json.dumps(guide_payload, indent=2, ensure_ascii=False))
+        return
+
+    render_wizard_step(common.console, 4, 5, t("guide.step4.title", eff), t("guide.step4.sub", eff), lang=eff)
     render_table(
         common.console,
         [
@@ -391,6 +429,11 @@ def _run_guide(
     for cmd in plan_cmds:
         common.console.print(f"  [{C_INFO}]$[/] [cmd]{safe(cmd)}[/]")
 
+    if output_json:
+        output_json.parent.mkdir(parents=True, exist_ok=True)
+        output_json.write_text(json.dumps(guide_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
+
     # ── Step 5: Optional Immediate Execution ──
     render_wizard_step(common.console, 5, 5, t("guide.step5.title", eff), t("guide.step5.sub", eff), lang=eff)
     should_run = execute
@@ -407,68 +450,71 @@ def _run_guide(
         common.console.print(f"  [{C_WARN}]![/] {safe(t('guide.exec_skipped_missing', eff, target=chosen_target))}")
         return
 
-    common.console.print(f"  [{C_INFO}]▸[/] {safe(t('guide.exec_starting', eff))}")
-    if chosen_scenario == "audit":
-        from unpack.core.scanner import PackerScanner
+    common.console.print(f"  [{C_INFO}]{g_bullet()}[/] {safe(t('guide.exec_starting', eff))}")
+    try:
+        if chosen_scenario == "audit":
+            from unpack.core.scanner import PackerScanner
 
-        res = PackerScanner().scan(chosen_target, verbose=True)
-        print_scan_result(common.console, res, chosen_target, lang=eff)
-        data = common.inspect_apk_dict(chosen_target)
-        print_inspect_apk(common.console, data, lang=eff)
-    elif chosen_scenario == "dex":
-        if chosen_target.suffix.lower() in (".dex", ".cdex"):
-            data = common.inspect_dex_dict(chosen_target, show_classes=True)
-            print_inspect_dex(common.console, data.get("overview") or {}, classes=data.get("classes"), lang=eff)
-        else:
+            res = PackerScanner().scan(chosen_target, verbose=True)
+            print_scan_result(common.console, res, chosen_target, lang=eff)
             data = common.inspect_apk_dict(chosen_target)
             print_inspect_apk(common.console, data, lang=eff)
-    elif chosen_scenario == "repair":
-        dex_paths = common.discover_dex_paths(chosen_target)
-        if not dex_paths:
-            common.fail_error(t("cli.no_dex_found", eff))
-        from unpack.repair.dex_repair import DexRepairPipeline
-        from unpack.repair.verifier import DexVerifier
+        elif chosen_scenario == "dex":
+            if chosen_target.suffix.lower() in (".dex", ".cdex"):
+                data = common.inspect_dex_dict(chosen_target, show_classes=True)
+                print_inspect_dex(common.console, data.get("overview") or {}, classes=data.get("classes"), lang=eff)
+            else:
+                data = common.inspect_apk_dict(chosen_target)
+                print_inspect_apk(common.console, data, lang=eff)
+        elif chosen_scenario == "repair":
+            dex_paths = common.discover_dex_paths(chosen_target)
+            if not dex_paths:
+                common.fail_error(t("cli.no_dex_found", eff))
+            from unpack.repair.dex_repair import DexRepairPipeline
+            from unpack.repair.verifier import DexVerifier
 
-        rp = DexRepairPipeline()
-        rep_items = []
-        for p in dex_paths:
-            rr = rp.repair(p)
-            rep_items.append(
-                {
-                    "file": p.name,
-                    "success": rr.success,
-                    "actions": rr.actions,
-                    "nop_methods": rr.nop_method_count,
-                }
+            rp = DexRepairPipeline()
+            rep_items = []
+            for p in dex_paths:
+                rr = rp.repair(p)
+                rep_items.append(
+                    {
+                        "file": p.name,
+                        "success": rr.success,
+                        "actions": rr.actions,
+                        "nop_methods": rr.nop_method_count,
+                    }
+                )
+            print_repair_summary(common.console, rep_items, lang=eff)
+            ver = DexVerifier()
+            ver_items = [
+                {"file": p.name, "valid": (vr := ver.verify(p)).valid, "issues": vr.issues, "stats": vr.stats}
+                for p in dex_paths
+            ]
+            print_verify_summary(common.console, ver_items, lang=eff)
+        elif chosen_scenario == "pipeline":
+            plan = build_pipeline_plan(
+                chosen_target,
+                mode="auto",
+                check_devices=not no_devices,
+                lang=eff,
             )
-        print_repair_summary(common.console, rep_items, lang=eff)
-        ver = DexVerifier()
-        ver_items = [
-            {"file": p.name, "valid": (vr := ver.verify(p)).valid, "issues": vr.issues, "stats": vr.stats}
-            for p in dex_paths
-        ]
-        print_verify_summary(common.console, ver_items, lang=eff)
-    elif chosen_scenario == "pipeline":
-        plan = build_pipeline_plan(
-            chosen_target,
-            mode="auto",
-            check_devices=not no_devices,
-            lang=eff,
-        )
-        render_pipeline_blueprint(common.console, plan, lang=eff)
-    elif chosen_scenario == "web":
-        web(port=8080, host="127.0.0.1")
+            render_pipeline_blueprint(common.console, plan, lang=eff)
+        elif chosen_scenario == "web":
+            web(port=8080, host="127.0.0.1")
+    except Exception as exc:
+        common.handle_cli_exception(exc, target=chosen_target)
 
-    common.console.print(f"  [{C_OK}]✓[/] {safe(t('guide.exec_done', eff))}")
+    common.console.print(f"  [{C_OK}]{g_check()}[/] {safe(t('guide.exec_done', eff))}")
 
 
 def guide(
     scenario: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--scenario", "-s", help="Goal preset: audit | dex | repair | pipeline | web"),
     ] = None,
     target: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--target", "-t", help="Target APK, DEX, or directory path"),
     ] = None,
     non_interactive: Annotated[
@@ -483,8 +529,12 @@ def guide(
         bool,
         typer.Option("--no-devices", help="Skip live ADB device probing during environment check"),
     ] = False,
+    output_json: Annotated[
+        Path | None,
+        typer.Option("--json", "-j", help="Save onboarding plan as JSON (use - for stdout)"),
+    ] = None,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--lang", "-L", help="Display language: en | zh | auto"),
     ] = None,
 ) -> None:
@@ -495,17 +545,18 @@ def guide(
         non_interactive=non_interactive,
         execute=execute,
         no_devices=no_devices,
+        output_json=output_json,
         lang=lang,
     )
 
 
 def wizard(
     scenario: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--scenario", "-s", help="Goal preset: audit | dex | repair | pipeline | web"),
     ] = None,
     target: Annotated[
-        Optional[Path],
+        Path | None,
         typer.Option("--target", "-t", help="Target APK, DEX, or directory path"),
     ] = None,
     non_interactive: Annotated[
@@ -520,8 +571,12 @@ def wizard(
         bool,
         typer.Option("--no-devices", help="Skip live ADB device probing during environment check"),
     ] = False,
+    output_json: Annotated[
+        Path | None,
+        typer.Option("--json", "-j", help="Save onboarding plan as JSON (use - for stdout)"),
+    ] = None,
     lang: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--lang", "-L", help="Display language: en | zh | auto"),
     ] = None,
 ) -> None:
@@ -532,5 +587,6 @@ def wizard(
         non_interactive=non_interactive,
         execute=execute,
         no_devices=no_devices,
+        output_json=output_json,
         lang=lang,
     )

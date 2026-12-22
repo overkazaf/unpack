@@ -16,6 +16,7 @@ from unpack.i18n import resolve_lang, t
 def render_markdown(audit: AuditReport, lang: str = "en") -> str:
     """Render an ``AuditReport`` as GitHub-Flavored Markdown in English or Simplified Chinese."""
     eff = resolve_lang(lang)
+    is_zh = eff == "zh"
     title_str = _localized_report_title(audit, eff)
     summary_str = _localized_exec_summary(audit, eff)
     recs = _localized_recommendations(audit, eff)
@@ -57,9 +58,10 @@ def render_markdown(audit: AuditReport, lang: str = "en") -> str:
         lines.append("| --- | --- | --- | --- | --- |")
         for f in audit.findings:
             sev_txt = _sev_label(f.severity, eff)
+            safe_title = str(f.title).replace("|", "\\|")
             lines.append(
                 f"| `{f.id}` | **{sev_txt}** | `{f.rule_id}` | "
-                f"{f.title} | `{f.location or audit.target}` |"
+                f"{safe_title} | `{f.location or audit.target}` |"
             )
         lines.append("")
         for f in audit.findings:
@@ -89,16 +91,36 @@ def render_markdown(audit: AuditReport, lang: str = "en") -> str:
         ver = audit.scan.get("packer_version") or "—"
         level = audit.scan.get("protection_level") or "none"
         conf = float(audit.scan.get("confidence") or 0.0)
+        tier = audit.scan.get("confidence_tier") or ""
+        conf_txt = f"{conf:.0%} (`{tier}`)" if tier and tier != "none" else f"{conf:.0%}"
         lines.append(f"| {t('report.col.metric', eff)} | {t('report.col.value', eff)} |")
         lines.append("| --- | --- |")
         lines.append(f"| {t('report.kv.packer', eff)} | **{packer}** |")
         lines.append(f"| {t('report.kv.version', eff)} | {ver} |")
         lines.append(f"| {t('report.kv.protection', eff)} | `{level}` |")
-        lines.append(f"| {t('report.kv.confidence', eff)} | {conf:.0%} |")
+        lines.append(f"| {t('report.kv.confidence', eff)} | {conf_txt} |")
+        if audit.scan.get("anti_frida_risk"):
+            af_lbl = "反 Frida / RASP 等级" if is_zh else "Anti-Frida / RASP Risk"
+            lines.append(f"| {af_lbl} | `{audit.scan['anti_frida_risk']}` |")
+        if audit.scan.get("detected_frameworks"):
+            fw_lbl = "跨平台框架" if is_zh else "Detected Frameworks"
+            lines.append(f"| {fw_lbl} | {', '.join(f'`{fw}`' for fw in audit.scan['detected_frameworks'])} |")
+        if audit.scan.get("native_obfuscators"):
+            obf_lbl = "Native 混淆/保护" if is_zh else "Native Obfuscators"
+            lines.append(f"| {obf_lbl} | {', '.join(f'`{ob}`' for ob in audit.scan['native_obfuscators'])} |")
+        if audit.scan.get("recommended_engine"):
+            eng_lbl = "推荐脱壳引擎" if is_zh else "Recommended Engine"
+            flags_str = " ".join(str(fl) for fl in (audit.scan.get("recommended_flags") or []))
+            cmd_preview = f"`{audit.scan['recommended_engine']}`" + (f" (`{flags_str}`)" if flags_str else "")
+            lines.append(f"| {eng_lbl} | {cmd_preview} |")
         sigs = audit.scan.get("matched_signatures") or []
         if sigs:
             lines.append(f"| {t('report.kv.signatures', eff)} | {', '.join(f'`{s}`' for s in sigs)} |")
         lines.append("")
+        if audit.scan.get("strategy_reason"):
+            strat_hdr = "策略依据" if is_zh else "Strategy Rationale"
+            lines.append(f"> **{strat_hdr}:** {audit.scan['strategy_reason']}")
+            lines.append("")
         breakdown = audit.scan.get("score_breakdown") or []
         if breakdown:
             lines.append(
@@ -142,11 +164,12 @@ def render_markdown(audit: AuditReport, lang: str = "en") -> str:
         if native_libs:
             lines.append(f"### {t('report.sec.native_libs', eff, count=len(native_libs))}")
             lines.append("")
+            ent_col = "信息熵" if is_zh else "Entropy"
             lines.append(
                 f"| {t('report.col.library', eff)} | {t('report.col.abi', eff)} | "
-                f"{t('report.col.size', eff)} | {t('report.col.flags', eff)} |"
+                f"{t('report.col.size', eff)} | {ent_col} | {t('report.col.flags', eff)} |"
             )
-            lines.append("| --- | --- | ---: | --- |")
+            lines.append("| --- | --- | ---: | ---: | --- |")
             for lib in native_libs[:25]:
                 flags = []
                 if lib.get("is_pie") is True or lib.get("pie") is True:
@@ -158,10 +181,12 @@ def render_markdown(audit: AuditReport, lang: str = "en") -> str:
                     flags.append(f"RELRO:{relro}")
                 if lib.get("has_canary") is True or lib.get("canary") is True:
                     flags.append("CANARY")
+                ent_val = lib.get("entropy")
+                ent_txt = f"{float(ent_val):.2f}" if isinstance(ent_val, (int, float)) and ent_val > 0 else "—"
                 lines.append(
                     f"| `{lib.get('name') or lib.get('path', '')}` | {lib.get('abi', '—')} "
                     f"| {_fmt_bytes(lib.get('size') or lib.get('size_bytes'))} "
-                    f"| {', '.join(flags) or '—'} |"
+                    f"| {ent_txt} | {', '.join(flags) or '—'} |"
                 )
             lines.append("")
 

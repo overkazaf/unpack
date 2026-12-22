@@ -4,8 +4,32 @@
 (function (global) {
   "use strict";
 
-  const savedTheme = localStorage.getItem("unpack_studio_theme") || "dark";
-  const savedJourney = localStorage.getItem("unpack_studio_journey");
+  let savedTheme = "dark";
+  let savedJourney = null;
+  try {
+    savedTheme = localStorage.getItem("unpack_studio_theme") || "dark";
+    savedJourney = localStorage.getItem("unpack_studio_journey");
+  } catch (_) {}
+
+  function defaultDexState() {
+    return {
+      list: [],
+      selectedDex: null,
+      tab: "classes", // "classes" | "strings"
+      query: "",
+      health: "",
+      pkg: "",
+      classesPage: null,
+      selectedClass: null,
+      classDetail: null,
+      methodQuery: "",
+      selectedMethodKey: null,
+      disasm: null,
+      stringsQuery: "",
+      stringCategory: "",
+      stringsHits: [],
+    };
+  }
 
   function defaultPipelineState() {
     return {
@@ -54,25 +78,13 @@
     doctor: null,
 
     // DEX Inspector sub-state
-    dex: {
-      list: [],
-      selectedDex: null,
-      tab: "classes", // "classes" | "strings"
-      query: "",
-      health: "",
-      pkg: "",
-      classesPage: null,
-      selectedClass: null,
-      classDetail: null,
-      selectedMethodKey: null,
-      disasm: null,
-      stringsQuery: "",
-      stringsHits: [],
-    },
+    dex: defaultDexState(),
 
-    // VMP / Native sub-state
+    // VMP / Native / IOC sub-state
     vmpTab: "stubs", // "stubs" | "native" | "xref"
     vmpSearch: "",
+    xrefSearch: "",
+    xrefCategory: "all", // "all" | "urls" | "ips" | "anti_analysis" | "reflection" | "apis"
 
     // Repair / Verify sub-state
     verifySummary: null,
@@ -95,8 +107,9 @@
     sseSource: null,
     drawerOpen: false,
 
-    // Loading & degraded flags
+    // Loading, section error banners & degraded flags
     busy: {},
+    errors: {},
     degraded: {},
   };
 
@@ -124,21 +137,10 @@
   };
 
   Store.resetSampleSubState = function () {
-    Store.dex = {
-      list: [],
-      selectedDex: null,
-      tab: "classes",
-      query: "",
-      health: "",
-      pkg: "",
-      classesPage: null,
-      selectedClass: null,
-      classDetail: null,
-      selectedMethodKey: null,
-      disasm: null,
-      stringsQuery: "",
-      stringsHits: [],
-    };
+    Store.dex = defaultDexState();
+    Store.vmpSearch = "";
+    Store.xrefSearch = "";
+    Store.xrefCategory = "all";
     Store.verifySummary = null;
     Store.repairResult = null;
     Store.pipeline = defaultPipelineState();
@@ -146,6 +148,7 @@
     Store.fartResult = null;
     Store.reportPreviewHtml = "";
     Store.reportPreviewText = "";
+    Store.errors = {};
   };
 
   global.UnpackStore = Store;

@@ -3,7 +3,6 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
-import pytest
 from typer.testing import CliRunner
 
 from unpack.cli import app

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import struct
-from unittest.mock import patch
 import subprocess
-import pytest
+from unittest.mock import patch
 
 from unpack.engines.memory_engine import _find_child_pids, _sliding_dex_scan
 

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import struct
-
 import pytest
 
 from unpack.repair.dex_parser import (
-    DexFile, DexHeader, HEADER_SIZE, VALID_MAGICS,
-    _uleb128, _sleb128,
+    VALID_MAGICS,
+    DexFile,
+    _sleb128,
+    _uleb128,
 )
 
 

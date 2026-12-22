@@ -9,14 +9,12 @@ import struct
 import time
 import zipfile
 import zlib
-from pathlib import Path
 
 import pytest
 
 flask = pytest.importorskip("flask")
 
-from unpack.web import create_app
-
+from unpack.web import create_app  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Synthetic DEX & APK builders (with real class/method/code_item for inspector)

@@ -203,6 +203,7 @@
       done: "✓",
       skipped: "—",
       failed: "✕",
+      cancelled: "⊘",
     };
     const toneMap = {
       pending: "muted",
@@ -210,6 +211,7 @@
       done: "ok",
       skipped: "muted",
       failed: "danger",
+      cancelled: "warn",
     };
     return {
       status,
@@ -225,17 +227,38 @@
     const entries = Object.entries(m).slice(0, 2);
     if (!entries.length) return "";
     return entries
-      .map(([k, v]) => {
+      .map(([, v]) => {
         const val = Array.isArray(v) ? v.join(",") : String(v);
         return `<span class="stage-chip mono">${global.UnpackUI.esc(val.slice(0, 22))}</span>`;
       })
       .join("");
   }
 
+  function buildPipelineCliEquivalent(sample, selectedMode, p) {
+    const target = `"${sample.name}"`;
+    if (selectedMode === "device_standard" || selectedMode === "device_deep") {
+      const parts = ["unpack", "dump", target];
+      if (p.engine) parts.push(`--engine ${p.engine}`);
+      if (p.deep || selectedMode === "device_deep") parts.push("--deep");
+      if (!p.antiDetect) parts.push("--no-anti-detect");
+      if (p.timeout && Number(p.timeout) !== 15) parts.push(`--timeout ${Number(p.timeout)}`);
+      return parts.join(" ");
+    }
+    if (selectedMode === "repair_repack") {
+      return sample.kind === "apk"
+        ? `unpack repair ${target} && unpack report ${target} --format html`
+        : `unpack repair ${target} && unpack verify ${target}`;
+    }
+    return sample.kind === "apk"
+      ? `unpack scan ${target} --verbose && unpack inspect ${target} && unpack report ${target} --format html`
+      : `unpack inspect ${target} && unpack vmp ${target} && unpack ioc ${target}`;
+  }
+
   function renderWorkspace() {
     const Store = global.UnpackStore;
     const UI = global.UnpackUI;
     const esc = UI.esc;
+    const safeUrl = UI.safeUrl;
     const sample = Store.activeSample;
     if (!sample) return UI.requireSamplePrompt(t("nav.pipeline"));
 
@@ -248,15 +271,16 @@
     const selectedMode = p.mode || (plan && plan.mode) || "offline_audit";
     const isOfflineMode = selectedMode === "offline_audit" || selectedMode === "repair_repack";
     const recMode = plan ? plan.recommended_mode : "offline_audit";
+    const cliCmd = buildPipelineCliEquivalent(sample, selectedMode, p);
 
     // 1. Scenario Preset Cards
     const presetCards = PRESETS.map((pr) => {
       const isSelected = selectedMode === pr.id;
       const isRec = recMode === pr.id;
       return `
-        <button class="preset-card ${isSelected ? "selected" : ""}" type="button" data-action="pipe-mode" data-mode="${pr.id}">
+        <button class="preset-card ${isSelected ? "selected" : ""}" type="button" data-action="pipe-mode" data-mode="${esc(pr.id)}">
           <div class="preset-card-top">
-            <span class="badge ${pr.offline ? "badge-ok" : "badge-violet"}">${esc(t(pr.offline ? "pipe.tag.offline" : "pipe.tag.device"))}</span>
+            <span class="badge ${pr.offline ? "badge-ok" : "badge-teal"}">${esc(t(pr.offline ? "pipe.tag.offline" : "pipe.tag.device"))}</span>
             ${isRec ? `<span class="badge badge-accent">${esc(t("pipe.recommended"))}</span>` : ""}
           </div>
           <div class="preset-card-title">${esc(t(pr.titleKey))}</div>
@@ -310,7 +334,7 @@
           </div>
         </div>
       `
-      : `<div class="panel"><div class="panel-body" style="color:var(--text-secondary)">${esc(t("common.loading"))}</div></div>`;
+      : UI.skeletonPanel(4);
 
     // 3. Interactive Stage Blueprint + Stage Inspector
     const stages = (plan && plan.stages) || [];
@@ -323,12 +347,12 @@
         const live = p.liveStages[st.id] || null;
         const meta = stageStatusMeta(st, live);
         const isSel = selPlan && selPlan.id === st.id;
-        const timeText = live && live.duration_ms > 0 ? `${live.duration_ms} ms` : st.estimated_hint;
+        const timeText = live && Number(live.duration_ms) > 0 ? `${Number(live.duration_ms)} ms` : st.estimated_hint;
         return `
-          <button class="bp-node status-${meta.status} ${isSel ? "selected" : ""}" type="button" data-action="pipe-stage" data-stage="${esc(st.id)}">
+          <button class="bp-node status-${esc(meta.status)} ${isSel ? "selected" : ""}" type="button" data-action="pipe-stage" data-stage="${esc(st.id)}">
             <div class="bp-node-head">
               <span class="bp-order mono">${idx + 1}</span>
-              <span class="bp-status-icon ${meta.status}">${meta.icon}</span>
+              <span class="bp-status-icon ${esc(meta.status)}">${meta.icon}</span>
               <span class="bp-time mono">${esc(timeText)}</span>
             </div>
             <div class="bp-node-title">${esc(st.title)}</div>
@@ -353,18 +377,18 @@
         <div class="stage-inspector" id="stageInspectorPanel">
           <div class="stage-inspector-head">
             <div class="toolbar">
-              <span class="badge badge-accent mono">#${selPlan.order}</span>
+              <span class="badge badge-accent mono">#${Number(selPlan.order || 1)}</span>
               <h3 class="stage-inspector-title">${esc(selPlan.title)}</h3>
               ${UI.badge(meta.label, meta.tone)}
-              ${selLive && selLive.duration_ms ? UI.badge(`${selLive.duration_ms} ms`, "muted") : ""}
+              ${selLive && Number(selLive.duration_ms) ? UI.badge(`${Number(selLive.duration_ms)} ms`, "muted") : ""}
             </div>
             <div class="toolbar">
               <button class="btn ${meta.status === "failed" || selPlan.preflight_status === "block" || selPlan.preflight_status === "warn" ? "btn-primary" : "btn-subtle"} btn-xs" type="button" data-action="ai-run-pipeline-stage" data-stage="${esc(selPlan.id)}" ${(Store.aiLoading || {}).pipeline_issue ? "disabled" : ""}>
-                ✦ ${esc((Store.aiLoading || {}).pipeline_issue ? t("ai.card.running") : t("ai.mod.pipeline_issue.btn"))}
+                ${esc((Store.aiLoading || {}).pipeline_issue ? t("ai.card.running") : t("ai.mod.pipeline_issue.btn"))}
               </button>
               ${
                 jump
-                  ? `<button class="btn btn-subtle btn-xs" type="button" data-action="nav" data-view="${jump.view}">${esc(t(jump.key))} →</button>`
+                  ? `<button class="btn btn-subtle btn-xs" type="button" data-action="nav" data-view="${esc(jump.view)}">${esc(t(jump.key))} →</button>`
                   : ""
               }
             </div>
@@ -403,7 +427,7 @@
                     ? `<div class="toolbar" style="margin-top:8px">${stageArts
                         .map(
                           (a) =>
-                            `<a class="btn btn-primary btn-xs" href="${esc(a.download_url)}">⬇ ${esc(a.name)}</a>`
+                            `<a class="btn btn-primary btn-xs" href="${safeUrl(a.download_url)}">⬇ ${esc(a.name)}</a>`
                         )
                         .join("")}</div>`
                     : ""
@@ -453,10 +477,10 @@
                   ${
                     stageLogs.length
                       ? stageLogs
-                          .map(
-                            (l) =>
-                              `<div class="log-line"><span class="log-ts">${esc((l.ts || "").slice(11, 19))}</span><span class="log-lvl-${esc(l.level || "info")}">${esc(l.message)}</span></div>`
-                          )
+                          .map((l) => {
+                            const lvl = ["error", "warn", "info"].includes(l.level) ? l.level : "info";
+                            return `<div class="log-line"><span class="log-ts">${esc((l.ts || "").slice(11, 19))}</span><span class="log-lvl-${lvl}">${esc(l.message)}</span></div>`;
+                          })
                           .join("")
                       : `<div style="color:var(--text-muted)">${esc(t("pipe.inspector.no_logs"))}</div>`
                   }
@@ -477,8 +501,18 @@
 
     const dexSources = Store.samples
       .filter((s) => s.kind === "dex_dir" || s.kind === "dex")
-      .map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${s.dex_count || 1} DEX)</option>`)
+      .map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${Number(s.dex_count || 1)} DEX)</option>`)
       .join("");
+
+    const activeJobTone = activeJob
+      ? activeJob.status === "done"
+        ? "ok"
+        : activeJob.status === "failed"
+        ? "danger"
+        : activeJob.status === "cancelled"
+        ? "warn"
+        : "accent"
+      : "muted";
 
     return `
       <div class="view-header">
@@ -487,23 +521,51 @@
           <p class="view-subtitle">${esc(t("pipe.subtitle"))}</p>
         </div>
         <div class="view-actions">
+          ${
+            isRunning && activeJob
+              ? `<button class="btn btn-danger btn-sm" type="button" data-action="cancel-job" data-id="${esc(activeJob.id)}">${esc(t("common.cancel"))} #${esc(activeJob.id)}</button>`
+              : ""
+          }
           <button class="btn btn-subtle btn-sm" type="button" data-action="pipe-refresh-plan">${esc(t("pipe.refresh_plan"))}</button>
           <button class="btn btn-subtle btn-sm" type="button" data-action="open-drawer">${esc(t("pipe.open_logs"))}</button>
         </div>
       </div>
+
+      ${UI.cliCommandBar(cliCmd, "CLI")}
 
       <div id="tourPipelineStudio">
         <!-- 1. Scenario Preset Cards -->
         <div class="panel">
           <div class="panel-head">
             <div class="panel-title">${esc(t("pipe.presets.title"))}</div>
-            ${activeJob ? UI.badge(`${activeJob.status.toUpperCase()} (${activeJob.progress || 0}%)`, activeJob.status === "done" ? "ok" : activeJob.status === "failed" ? "danger" : "accent") : ""}
+            ${activeJob ? UI.badge(`${String(activeJob.status || "").toUpperCase()} (${Number(activeJob.progress || 0)}%)`, activeJobTone) : ""}
           </div>
           <div class="panel-body">
             <div class="preset-grid">${presetCards}</div>
             ${
               plan
                 ? `
+              <div class="toolbar" style="margin-bottom:12px">
+                ${
+                  plan.confidence_tier && plan.confidence_tier !== "none"
+                    ? UI.badge(`${t("pipe.telemetry.conf_tier")}: ${String(plan.confidence_tier).toUpperCase()}`, plan.confidence_tier === "high" ? "ok" : "accent")
+                    : ""
+                }
+                ${
+                  plan.anti_frida_risk
+                    ? UI.badge(
+                        `${t("pipe.telemetry.anti_frida")}: ${String(plan.anti_frida_risk).toUpperCase()}`,
+                        plan.anti_frida_risk === "extreme" || plan.anti_frida_risk === "high"
+                          ? "danger"
+                          : plan.anti_frida_risk === "medium"
+                          ? "warn"
+                          : "ok"
+                      )
+                    : ""
+                }
+                ${((plan.detected_frameworks) || []).map((fw) => UI.badge(`${t("pipe.telemetry.frameworks")}: ${fw}`, "teal")).join("")}
+                ${((plan.native_obfuscators) || []).map((obf) => UI.badge(`${t("pipe.telemetry.native_obf")}: ${obf}`, "warn")).join("")}
+              </div>
               <div class="plan-explain-grid">
                 <div class="plan-explain-card">
                   <div class="plan-explain-kicker mono">${esc(t("pipe.why_rec"))}</div>
@@ -620,10 +682,10 @@
                 <input type="checkbox" id="repackStripSigs" checked> ${esc(t("pipe.repack.strip"))}
               </label>
               <div class="toolbar">
-                <button class="btn btn-primary btn-sm" type="button" data-action="run-repack">${esc(Store.busy.repack ? t("pipe.repack.busy") : t("pipe.repack.btn"))}</button>
+                <button class="btn btn-primary btn-sm" type="button" data-action="run-repack" ${Store.busy.repack ? "disabled" : ""}>${esc(Store.busy.repack ? t("pipe.repack.busy") : t("pipe.repack.btn"))}</button>
                 ${
                   Store.repackResult && Store.repackResult.artifact
-                    ? `<a class="btn btn-subtle btn-sm" href="${esc(Store.repackResult.artifact.download_url)}">${esc(t("common.download"))} ${esc(Store.repackResult.artifact.name)}</a>`
+                    ? `<a class="btn btn-subtle btn-sm" href="${safeUrl(Store.repackResult.artifact.download_url)}">${esc(t("common.download"))} ${esc(Store.repackResult.artifact.name)}</a>`
                     : ""
                 }
               </div>
@@ -640,10 +702,10 @@
               ${esc(t("pipe.fart.desc"))}
             </p>
             <div class="toolbar">
-              <button class="btn btn-primary btn-sm" type="button" data-action="run-fart">${esc(Store.busy.fart ? t("pipe.fart.busy") : t("pipe.fart.btn"))}</button>
+              <button class="btn btn-primary btn-sm" type="button" data-action="run-fart" ${Store.busy.fart ? "disabled" : ""}>${esc(Store.busy.fart ? t("pipe.fart.busy") : t("pipe.fart.btn"))}</button>
               ${
                 Store.fartResult && Store.fartResult.artifact
-                  ? `<a class="btn btn-subtle btn-sm" href="${esc(Store.fartResult.artifact.download_url)}">${esc(t("common.download"))} FART ZIP (${UI.fmtNum(Store.fartResult.total_methods)})</a>`
+                  ? `<a class="btn btn-subtle btn-sm" href="${safeUrl(Store.fartResult.artifact.download_url)}">${esc(t("common.download"))} FART ZIP (${UI.fmtNum(Store.fartResult.total_methods)})</a>`
                   : ""
               }
             </div>
@@ -661,6 +723,7 @@
     syncJobStages,
     handleStageEvent,
     launch,
+    buildPipelineCliEquivalent,
     renderWorkspace,
   };
 })(window);

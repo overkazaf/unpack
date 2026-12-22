@@ -37,7 +37,12 @@ def _detect_system_lang() -> str:
         if val:
             if val.startswith("zh"):
                 return "zh"
-            if val.startswith("en") or val in ("c", "posix"):
+            if (
+                val.startswith("en")
+                or val in ("c", "posix")
+                or val.startswith("c.")
+                or val.startswith("posix.")
+            ):
                 return "en"
     try:
         loc = locale.getlocale()[0] or ""
@@ -125,6 +130,24 @@ def use_lang(lang: str | None) -> Iterator[str]:
         _CURRENT_LANG.reset(token)
 
 
+_DUMB_ASCII_TRANSLATION = str.maketrans(
+    {
+        "—": "-",
+        "–": "-",
+        "·": "-",
+        "…": "...",
+        "▸": ">",
+        "→": "->",
+        "✓": "[OK]",
+        "✗": "[X]",
+        "ℹ": "[i]",
+        "⚠": "[!]",
+        "★": "*",
+        "●": "*",
+    }
+)
+
+
 def t(key: str, lang: str | None = None, **kwargs: object) -> str:
     """Translate ``key`` for ``lang`` (or active context language).
 
@@ -135,12 +158,15 @@ def t(key: str, lang: str | None = None, **kwargs: object) -> str:
     template = catalog.get(key)
     if template is None:
         template = TRANSLATIONS["en"].get(key, key)
+    rendered = template
     if kwargs:
         try:
-            return template.format(**kwargs)
+            rendered = template.format(**kwargs)
         except (KeyError, ValueError, IndexError):
-            return template
-    return template
+            rendered = template
+    if os.environ.get("TERM", "").strip().lower() == "dumb":
+        return rendered.translate(_DUMB_ASCII_TRANSLATION)
+    return rendered
 
 
 __all__ = [

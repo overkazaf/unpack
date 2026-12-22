@@ -10,9 +10,17 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from unpack.engines.memory_engine import restore_erased_dex_magic
 from unpack.logging_config import get_logger
-from unpack.utils.adb import adb_run, adb_shell, parse_dex_map_regions, read_proc_mem, validate_pid
+from unpack.utils.adb import (
+    adb_run,
+    adb_shell,
+    parse_dex_map_regions,
+    read_proc_mem,
+    validate_pid,
+)
 from unpack.utils.apk import silence_androguard_logs, validate_package_name
+from unpack.utils.fs import ZipSafetyError, safe_read_zip_entry
 
 log = get_logger(__name__)
 
@@ -26,8 +34,10 @@ _COMPONENT_TYPE_SUFFIXES: list[tuple[str, str]] = [
     ("Provider", "provider"),
 ]
 
-# Fully-qualified (or relative, leading-dot) Java class name.
-_CLASS_NAME_RE = re.compile(r"^\.?[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+$")
+# Fully-qualified (or relative, leading-dot) Java/Kotlin class name (including $ inner classes).
+_CLASS_NAME_RE = re.compile(
+    r"^\.?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*)+$"
+)
 
 
 @dataclass
@@ -95,6 +105,10 @@ class ComponentExtractor:
         return self._extract_manifest_strings_fallback(apk_path)
 
     def _extract_via_androguard(self, apk_path: Path) -> list[str]:
+        from unpack.utils.apk import _is_manifest_zip_safe
+
+        if not _is_manifest_zip_safe(apk_path):
+            return []
         try:
             silence_androguard_logs()
             from androguard.core.apk import APK
@@ -119,8 +133,12 @@ class ComponentExtractor:
     def _extract_manifest_strings_fallback(self, apk_path: Path) -> list[str]:
         try:
             with zipfile.ZipFile(apk_path, "r") as zf:
-                data = zf.read("AndroidManifest.xml")
-        except (KeyError, zipfile.BadZipFile, FileNotFoundError, OSError):
+                data = safe_read_zip_entry(
+                    zf,
+                    "AndroidManifest.xml",
+                    max_uncompressed_bytes=16 * 1024 * 1024,
+                )
+        except (KeyError, zipfile.BadZipFile, ZipSafetyError, FileNotFoundError, OSError):
             return []
 
         from unpack.utils.apk import _parse_string_pool
@@ -139,7 +157,7 @@ class RescanPlanner:
             return plan
 
         try:
-            data = json.loads(report_path.read_text())
+            data = json.loads(report_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError, UnicodeDecodeError):
             return plan
 
@@ -265,7 +283,13 @@ class IncrementalRescanner:
                 adb_run(serial, "shell", "am", "broadcast", "-n", safe_target, timeout=10)
             elif comp_type == "provider":
                 adb_run(serial, "shell", "content", "query", "--uri", safe_uri, timeout=10)
-        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError, OSError) as exc:
+        except (
+            subprocess.TimeoutExpired,
+            subprocess.CalledProcessError,
+            FileNotFoundError,
+            OSError,
+            ValueError,
+        ) as exc:
             log.debug("Component trigger failed for %s (%s): %s", name, comp_type, exc)
 
     def _rescan_pid_memory(
@@ -276,11 +300,9 @@ class IncrementalRescanner:
         round_num: int,
         seen_hashes: set[str],
     ) -> list[Path]:
-        """Re-read the still-running process's memory for DEX-shaped
-        regions and write out only the ones we haven't already captured
-        (by content hash, across this call and every prior round).
-        Returns the newly-written files -- this is the actual "what
-        changed" signal the caller reports to the user."""
+        """Re-read the still-running process group's memory for DEX-shaped
+        regions (including erased-magic DEX buffers) and write out only the
+        ones we haven't already captured by content hash."""
         new_files: list[Path] = []
 
         try:
@@ -290,35 +312,55 @@ class IncrementalRescanner:
                 root=False,
                 timeout=5,
             )
-            pid = validate_pid(pid_out.split()[0])
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, IndexError, ValueError, OSError) as exc:
+            pids: list[str] = []
+            seen_pids: set[str] = set()
+            for tok in pid_out.split():
+                if tok.isdigit() and int(tok) > 0 and tok not in seen_pids:
+                    seen_pids.add(tok)
+                    pids.append(validate_pid(tok))
+            if not pids:
+                return new_files
+        except (
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+            IndexError,
+            ValueError,
+            OSError,
+        ) as exc:
             log.debug("Failed to resolve PID for %s: %s", package_name, exc)
-            return new_files
-
-        try:
-            maps_text = adb_shell(serial, f"cat /proc/{pid}/maps", root=True, timeout=10)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
-            log.debug("Failed reading /proc/%s/maps: %s", pid, exc)
             return new_files
 
         output_dir.mkdir(parents=True, exist_ok=True)
         idx = 0
-        for region in parse_dex_map_regions(maps_text):
-            data = self._read_region(serial, pid, region.start, min(region.size, 50 * 1024 * 1024))
-            if len(data) < 112 or data[:4] not in (b"dex\n", b"cdex"):
+
+        for pid in pids:
+            try:
+                maps_text = adb_shell(serial, f"cat /proc/{pid}/maps", root=True, timeout=10)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+                log.debug("Failed reading /proc/%s/maps: %s", pid, exc)
                 continue
 
-            digest = hashlib.sha1(data).hexdigest()
-            if digest in seen_hashes:
-                # Same bytes we already have (either from the original
-                # dump or an earlier round) -- not newly decrypted.
-                continue
-            seen_hashes.add(digest)
+            for region in parse_dex_map_regions(maps_text):
+                data = self._read_region(
+                    serial, pid, region.start, min(region.size, 50 * 1024 * 1024)
+                )
+                if len(data) < 112:
+                    continue
+                if data[:4] not in (b"dex\n", b"cdex"):
+                    restored = restore_erased_dex_magic(data)
+                    if restored[:4] != b"dex\n":
+                        continue
+                    data = restored
 
-            out_path = output_dir / f"rescan_r{round_num:02d}_{idx:03d}.dex"
-            out_path.write_bytes(data)
-            new_files.append(out_path)
-            idx += 1
+                digest = hashlib.sha1(data).hexdigest()
+                if digest in seen_hashes:
+                    continue
+                seen_hashes.add(digest)
+
+                out_path = output_dir / f"rescan_r{round_num:02d}_{idx:03d}.dex"
+                out_path.write_bytes(data)
+                new_files.append(out_path)
+                idx += 1
 
         return new_files
 

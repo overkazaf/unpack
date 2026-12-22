@@ -107,7 +107,9 @@ class _DexBuilder:
         buf += _uleb128(0)  # virtual_methods_size
 
         prev_idx = 0
-        for (midx, access, _insns, _insns_size, _regs), code_off in zip(direct_methods, code_offs):
+        for (midx, access, _insns, _insns_size, _regs), code_off in zip(
+            direct_methods, code_offs, strict=True
+        ):
             buf += _uleb128(midx - prev_idx)
             prev_idx = midx
             buf += _uleb128(access)

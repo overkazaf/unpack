@@ -35,7 +35,7 @@ class _FakeHTTPResponse:
     def read(self) -> bytes:
         return self._body
 
-    def __enter__(self) -> "_FakeHTTPResponse":
+    def __enter__(self) -> _FakeHTTPResponse:
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
@@ -55,6 +55,7 @@ def test_provider_presets_complete() -> None:
         "deepseek": ("https://api.deepseek.com/v1", "deepseek-chat", True),
         "qwen": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", True),
         "ollama": ("http://127.0.0.1:11434/v1", "qwen2.5-coder:7b", False),
+        "offline": ("https://offline.unpack.local/v1", "unpack-heuristic-v2", False),
         "custom": ("", "", False),
     }
     for pid, (base_url, model, req_key) in expected.items():
@@ -65,7 +66,7 @@ def test_provider_presets_complete() -> None:
         assert p["requires_api_key"] is req_key
 
     presets_list = list_provider_presets()
-    assert len(presets_list) == 7
+    assert len(presets_list) == 8
     json.dumps(presets_list)
 
 

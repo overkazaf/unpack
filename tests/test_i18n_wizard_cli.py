@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from unpack.cli import EXIT_NOT_FOUND, EXIT_OK, app, build_pipeline_plan
-from unpack.core.reporter import ReportGenerator, Reporter, render_html, render_markdown
+from unpack.core.reporter import Reporter, ReportGenerator, render_markdown
 from unpack.i18n import SUPPORTED_LANGS, get_lang, resolve_lang, set_lang, t, use_lang
 
 runner = CliRunner()
@@ -31,6 +31,8 @@ def _make_apk(path: Path, dex_bytes: bytes, *, packed: bool = True) -> Path:
 class TestI18nEngine:
     def test_resolve_lang_precedence_and_safe_default(self, monkeypatch):
         monkeypatch.delenv("UNPACK_LANG", raising=False)
+        monkeypatch.delenv("LC_ALL", raising=False)
+        monkeypatch.delenv("LC_MESSAGES", raising=False)
         monkeypatch.setenv("LANG", "zh_CN.UTF-8")
         # Default must stay "en" for backward compatibility unless explicitly asked
         assert resolve_lang(None) == "en"
@@ -41,6 +43,11 @@ class TestI18nEngine:
         assert resolve_lang("en-US") == "en"
         assert resolve_lang("auto") == "zh"
         assert resolve_lang("unknown-xx") == "en"
+
+        # POSIX precedence: LC_ALL overrides LANG
+        monkeypatch.setenv("LC_ALL", "C.UTF-8")
+        assert resolve_lang("auto") == "en"
+        monkeypatch.delenv("LC_ALL", raising=False)
 
         monkeypatch.setenv("UNPACK_LANG", "zh")
         assert resolve_lang(None) == "zh"
@@ -369,8 +376,8 @@ class _FakeHTTPResponse:
     def __init__(self, payload: dict):
         self._body = json.dumps(payload).encode("utf-8")
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, amt: int | None = None) -> bytes:
+        return self._body if amt is None else self._body[:amt]
 
     def __enter__(self):
         return self

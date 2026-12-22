@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import os
+import re
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
+from flask import request
 from werkzeug.utils import secure_filename
 
 if TYPE_CHECKING:
     from flask import Flask, Response
 
 ALLOWED_UPLOAD_EXTS: frozenset[str] = frozenset({".apk", ".dex"})
+MUTATING_HTTP_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Tight CSP tailored for UNPACK Studio (100% air-gapped local assets + inline SVG/data icons).
 STUDIO_CSP = (
@@ -29,16 +33,36 @@ STUDIO_CSP = (
     "frame-ancestors 'self'"
 )
 
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\"\\]")
+
 
 def safe_filename(raw: str | None, default: str = "upload.bin") -> str:
-    """Return a traversal-safe single filename component."""
+    """Return a traversal-safe and header-injection-safe single filename component."""
     if not raw or "\x00" in raw:
         return default
-    base = Path(raw.replace("\\", "/")).name
+    first_line = raw.split("\r", 1)[0].split("\n", 1)[0]
+    cleaned_raw = _CTRL_CHARS_RE.sub("_", first_line.replace("\\", "/"))
+    base = Path(cleaned_raw).name
     cleaned = secure_filename(base)
     if not cleaned or cleaned in {".", ".."}:
         return default
-    return cleaned
+    return cleaned[:180]
+
+
+def safe_content_disposition(raw_filename: str | None, default: str = "download.bin") -> str:
+    """Build an injection-proof RFC-compliant Content-Disposition attachment header."""
+    fname = safe_filename(raw_filename, default)
+    return f'attachment; filename="{fname}"'
+
+
+def is_safe_subpath(candidate: Path, parent: Path) -> bool:
+    """Return True if ``candidate`` resolves strictly inside ``parent`` (blocks symlink escapes)."""
+    try:
+        resolved_cand = candidate.resolve()
+        resolved_parent = parent.resolve()
+        return resolved_cand.is_relative_to(resolved_parent)
+    except OSError:
+        return False
 
 
 def discover_default_local_roots() -> list[Path]:
@@ -91,23 +115,75 @@ def resolve_allowed_local_path(raw_path: str, allowed_roots: list[Path]) -> Path
 
 
 def is_valid_apk_zip(path: Path) -> bool:
-    """Verify ``path`` is a valid ZIP archive containing APK markers."""
+    """Verify ``path`` is a valid ZIP archive containing APK markers and safe entries."""
     try:
+        if not path.is_file():
+            return False
         with zipfile.ZipFile(path, "r") as zf:
-            names = set(zf.namelist())
-            return "AndroidManifest.xml" in names or any(n.endswith(".dex") for n in names)
+            names = zf.namelist()
+            if any("\x00" in n for n in names):
+                return False
+            name_set = set(names)
+            return "AndroidManifest.xml" in name_set or any(n.endswith(".dex") for n in name_set)
     except (zipfile.BadZipFile, OSError):
         return False
 
 
 def is_valid_dex_header(path: Path) -> bool:
-    """Verify ``path`` starts with a valid DEX or CompactDex magic header."""
+    """Verify ``path`` starts with a valid DEX (>= 0x70 bytes) or CompactDex (>= 0x40 bytes) header."""
     try:
+        if not path.is_file():
+            return False
+        st_size = path.stat().st_size
         with open(path, "rb") as f:
             magic = f.read(8)
-        return len(magic) >= 4 and (magic[:4] == b"dex\n" or magic[:4] == b"cdex")
+        if len(magic) < 8:
+            return False
+        if magic[:4] == b"dex\n":
+            return st_size >= 0x70
+        if magic[:4] == b"cdex":
+            return st_size >= 0x40
+        return False
     except OSError:
         return False
+
+
+def enforce_same_origin_api_guard():
+    """Block cross-origin browser CSRF requests against mutating /api/* endpoints."""
+    if request.method not in MUTATING_HTTP_METHODS or not request.path.startswith("/api/"):
+        return None
+
+    sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        from unpack.studio.schemas import api_error
+
+        return api_error(
+            "Cross-origin browser request blocked by Studio CSRF protection",
+            "CROSS_ORIGIN_BLOCKED",
+            403,
+        )
+
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin:
+        if origin.lower() == "null":
+            from unpack.studio.schemas import api_error
+
+            return api_error(
+                "Null-origin browser request blocked by Studio CSRF protection",
+                "CROSS_ORIGIN_BLOCKED",
+                403,
+            )
+        parsed = urlparse(origin)
+        req_host = (request.host or "").strip().lower()
+        if not parsed.netloc or parsed.netloc.lower() != req_host:
+            from unpack.studio.schemas import api_error
+
+            return api_error(
+                f"Cross-origin request from '{origin}' blocked by Studio CSRF protection",
+                "CROSS_ORIGIN_BLOCKED",
+                403,
+            )
+    return None
 
 
 def apply_security_headers(response: Response) -> Response:
@@ -116,6 +192,12 @@ def apply_security_headers(response: Response) -> Response:
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+
+    if request.path.startswith("/api/") and "Cache-Control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store"
+
     # Do not override CSP on downloaded/rendered standalone HTML audit reports
     content_disp = response.headers.get("Content-Disposition", "")
     if not content_disp.startswith("attachment") and not response.mimetype.startswith("text/event-stream"):
@@ -124,5 +206,6 @@ def apply_security_headers(response: Response) -> Response:
 
 
 def register_security_middleware(app: Flask) -> None:
-    """Register security-header after_request hook on ``app``."""
+    """Register cross-origin CSRF before_request guard and security-header after_request hook."""
+    app.before_request(enforce_same_origin_api_guard)
     app.after_request(apply_security_headers)

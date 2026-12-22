@@ -149,6 +149,12 @@ def build_pipeline_plan(
     effective_repack = (selected_mode == "repair_repack") if repack is None else bool(repack)
     effective_deep = True if selected_mode == "device_deep" else bool(deep)
 
+    insp = sample.get("inspect_result") or {}
+    detected_frameworks = list(scan.get("detected_frameworks") or insp.get("frameworks") or [])
+    native_obfuscators = list(scan.get("native_obfuscators") or [])
+    confidence_tier = str(scan.get("confidence_tier") or "none")
+    anti_frida_risk = str(scan.get("anti_frida_risk") or "low")
+
     checks = _build_preflight_checks(
         sample=sample,
         file_ok=file_ok,
@@ -159,6 +165,7 @@ def build_pipeline_plan(
         online_devices=online_devices,
         avail_engines=avail_engines,
         effective_repack=effective_repack,
+        anti_frida_risk=anti_frida_risk,
         is_zh=is_zh,
     )
     blocking_count = sum(1 for c in checks if c["status"] == "block")
@@ -187,6 +194,10 @@ def build_pipeline_plan(
         "recommendation_reason": rec_reason,
         "packer_name": scan.get("packer_name"),
         "protection_level": prot,
+        "confidence_tier": confidence_tier,
+        "anti_frida_risk": anti_frida_risk,
+        "detected_frameworks": detected_frameworks,
+        "native_obfuscators": native_obfuscators,
         "packer_explanation": packer_plain_explanation(scan, is_zh),
         "can_run": blocking_count == 0,
         "blocking_count": blocking_count,
@@ -219,6 +230,7 @@ def _build_preflight_checks(
     online_devices: list[dict[str, Any]],
     avail_engines: list[str],
     effective_repack: bool,
+    anti_frida_risk: str = "low",
     is_zh: bool,
 ) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = []
@@ -366,6 +378,29 @@ def _build_preflight_checks(
                     "title": "动态脱壳引擎就绪" if is_zh else "Dynamic dump engine ready",
                     "detail": ", ".join(avail_engines),
                     "fix_hint": "",
+                }
+            )
+        if anti_frida_risk in {"high", "extreme"}:
+            checks.append(
+                {
+                    "id": "anti_frida_advisory",
+                    "category": "security",
+                    "status": "warn",
+                    "title": (
+                        f"检测到高强度反 Frida / RASP 风险（{anti_frida_risk.upper()}）"
+                        if is_zh
+                        else f"High Anti-Frida / RASP risk detected ({anti_frida_risk.upper()})"
+                    ),
+                    "detail": (
+                        "目标壳可能主动扫描 Frida 线程、端口或内存映射并自杀退出。"
+                        if is_zh
+                        else "Target protector may actively probe Frida threads, ports, or /proc/self/maps and self-terminate."
+                    ),
+                    "fix_hint": (
+                        "建议开启「反检测隐身保护」或优先选用进程外 Memory / eBPF 引擎。"
+                        if is_zh
+                        else "Keep Anti-Detection Stealth enabled, or prefer out-of-process Memory / eBPF engines."
+                    ),
                 }
             )
     else:
@@ -1032,6 +1067,10 @@ def _run_offline_worker(
                     "packer": packer_lbl,
                     "protection_level": scan_dict.get("protection_level", "none"),
                     "confidence_pct": round(float(scan_dict.get("confidence", 0)) * 100),
+                    "confidence_tier": scan_dict.get("confidence_tier", "none"),
+                    "anti_frida_risk": scan_dict.get("anti_frida_risk", "low"),
+                    "frameworks": list(scan_dict.get("detected_frameworks") or insp_dict.get("frameworks") or []),
+                    "native_obfuscators": list(scan_dict.get("native_obfuscators") or []),
                     "risk_score": insp_dict.get("risk_score", 0),
                     "risk_grade": insp_dict.get("risk_grade", "A"),
                     "native_libs": len(insp_dict.get("native_libs") or []),
@@ -1444,6 +1483,8 @@ def _run_device_worker(
             summary=f"{sample['name']} · {round(sample['size_bytes'] / (1024 * 1024), 2)} MB",
             metrics={"size_mb": round(sample["size_bytes"] / (1024 * 1024), 2)},
         )
+        if job_mgr.is_cancelled(job_id):
+            return
 
         # Stage 2: Scan
         st0 = time.monotonic()
@@ -1538,6 +1579,8 @@ def _run_device_worker(
             summary=f"{len(unique)} unique DEX via {dump_result.engine.value}",
             metrics=dump_metrics,
         )
+        if job_mgr.is_cancelled(job_id):
+            return
 
         # Stage 4: Active Invoke
         if mode == "device_deep" or deep:
@@ -1572,6 +1615,8 @@ def _run_device_worker(
                     duration_ms=int((time.monotonic() - st0) * 1000),
                     summary="Frida unavailable",
                 )
+            if job_mgr.is_cancelled(job_id):
+                return
 
         # Stage 5: Repair & Verify
         st0 = time.monotonic()
@@ -1581,6 +1626,8 @@ def _run_device_worker(
         repaired_out.mkdir(parents=True, exist_ok=True)
         diffs = []
         for dp in unique:
+            if job_mgr.is_cancelled(job_id):
+                return
             diff, _ = repair_dex_with_diff(dp, repaired_out)
             diffs.append(diff)
         zip_path = output_dir / f"{Path(sample['name']).stem}_dumped_repaired.zip"
@@ -1603,6 +1650,8 @@ def _run_device_worker(
             metrics={"dex_count": len(diffs), "coverage_pct": round(rep_obj.code_coverage * 100)},
             artifacts=[art],
         )
+        if job_mgr.is_cancelled(job_id):
+            return
 
         # Stage 6: Repack & Report
         st0 = time.monotonic()

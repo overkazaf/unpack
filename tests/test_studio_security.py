@@ -12,8 +12,8 @@ import pytest
 
 flask = pytest.importorskip("flask")
 
-import unpack
-from unpack.web import APP_VERSION, JobManager, create_app, main
+import unpack  # noqa: E402
+from unpack.web import APP_VERSION, JobManager, create_app, main  # noqa: E402
 
 
 def _build_synthetic_apk() -> bytes:
@@ -29,7 +29,7 @@ def _build_synthetic_apk() -> bytes:
 
 
 def test_facade_exports_and_version_ssot():
-    assert APP_VERSION == unpack.__version__
+    assert unpack.__version__ == APP_VERSION
     assert callable(create_app)
     assert callable(main)
     assert JobManager is not None

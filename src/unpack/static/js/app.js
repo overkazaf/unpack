@@ -1,5 +1,5 @@
 /**
- * UNPACK Studio — Application Controller, Delegated Router, i18n & Command Palette
+ * UNPACK Studio — Application Controller, Race-Safe Actions, Keyboard Shortcuts & Command Palette
  */
 (function (global) {
   "use strict";
@@ -14,12 +14,28 @@
   const Workspace = global.UnpackWorkspace;
   const AI = global.UnpackAI;
 
+  const VIEW_SHORTCUT_ORDER = [
+    "samples",
+    "overview",
+    "inspector",
+    "vmp",
+    "repair",
+    "pipeline",
+    "reports",
+  ];
+
+  let dexClassReqSeq = 0;
+  let dexDetailReqSeq = 0;
+  let disasmReqSeq = 0;
+  let dexStringReqSeq = 0;
+  let reportReqSeq = 0;
+  let shortcutsModalOpen = false;
+
   function t(key, params) {
     return I18n ? I18n.t(key, params) : key;
   }
 
   function render() {
-    // Sync static shell i18n labels, theme, workspace switcher & AI status
     if (I18n) I18n.applyStaticDom();
     Store.updateThemeLabel();
     if (Workspace) Workspace.renderSidebarWidget();
@@ -40,7 +56,7 @@
         `<option value="">${UI.esc(t("ctx.no_sample"))}</option>`,
         ...Store.samples.map(
           (s) =>
-            `<option value="${UI.esc(s.id)}" ${s.id === Store.activeSampleId ? "selected" : ""}>${UI.esc(s.name)} [${UI.esc(s.kind.toUpperCase())}]</option>`
+            `<option value="${UI.esc(s.id)}" ${s.id === Store.activeSampleId ? "selected" : ""}>${UI.esc(s.name)} [${UI.esc(String(s.kind || "").toUpperCase())}]</option>`
         ),
       ];
       switcher.innerHTML = opts.join("");
@@ -54,7 +70,7 @@
       if (s) {
         const parts = [UI.kindBadge(s.kind), UI.badge(UI.fmtBytes(s.size_bytes), "muted")];
         if (s.file_available === false) {
-          parts.push(`<span class="badge badge-violet" title="${UI.esc(t("samples.badge.offline_tip"))}">${UI.esc(t("samples.badge.offline"))}</span>`);
+          parts.push(`<span class="badge badge-teal" title="${UI.esc(t("samples.badge.offline_tip"))}">${UI.esc(t("samples.badge.offline"))}</span>`);
         }
         if (s.scan_result && s.scan_result.packer_name) {
           parts.push(UI.badge(s.scan_result.packer_name, "accent"));
@@ -134,7 +150,7 @@
         clearTimeout(localTimer);
         localTimer = setTimeout(() => {
           if (!Views.updateLocalLibraryTable()) render();
-        }, 60);
+        }, 50);
       });
     }
 
@@ -152,28 +168,72 @@
         Store.dex.selectedDex = e.target.value;
         Store.dex.selectedClass = null;
         Store.dex.classDetail = null;
+        Store.dex.methodQuery = "";
         Store.dex.disasm = null;
-        loadDexClasses();
+        if (Store.dex.tab === "strings") searchDexStrings(false);
+        else loadDexClasses(false);
       });
     }
 
     const clsSearch = document.getElementById("dexClassSearch");
     if (clsSearch) {
+      let clsTimer = null;
+      clsSearch.addEventListener("input", (e) => {
+        Store.dex.query = e.target.value;
+        clearTimeout(clsTimer);
+        clsTimer = setTimeout(() => loadDexClasses(true), 110);
+      });
       clsSearch.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
+          clearTimeout(clsTimer);
           Store.dex.query = clsSearch.value;
-          loadDexClasses();
+          loadDexClasses(true);
         }
+      });
+    }
+
+    const healthSel = document.getElementById("dexHealthFilter");
+    if (healthSel) {
+      healthSel.addEventListener("change", (e) => {
+        Store.dex.health = e.target.value;
+        loadDexClasses(true);
+      });
+    }
+
+    const methSearch = document.getElementById("dexMethodSearch");
+    if (methSearch) {
+      let methTimer = null;
+      methSearch.addEventListener("input", (e) => {
+        Store.dex.methodQuery = e.target.value;
+        clearTimeout(methTimer);
+        methTimer = setTimeout(() => {
+          if (!Views.updateDexMethodPane()) render();
+        }, 40);
       });
     }
 
     const strInput = document.getElementById("dexStringsInput");
     if (strInput) {
+      let strTimer = null;
+      strInput.addEventListener("input", (e) => {
+        Store.dex.stringsQuery = e.target.value;
+        clearTimeout(strTimer);
+        strTimer = setTimeout(() => searchDexStrings(true), 120);
+      });
       strInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
+          clearTimeout(strTimer);
           Store.dex.stringsQuery = strInput.value;
-          searchDexStrings();
+          searchDexStrings(true);
         }
+      });
+    }
+
+    const strCat = document.getElementById("dexStringCategory");
+    if (strCat) {
+      strCat.addEventListener("change", (e) => {
+        Store.dex.stringCategory = e.target.value;
+        searchDexStrings(true);
       });
     }
 
@@ -185,7 +245,19 @@
         clearTimeout(vmpTimer);
         vmpTimer = setTimeout(() => {
           if (!Views.updateVmpStubsTable()) render();
-        }, 60);
+        }, 50);
+      });
+    }
+
+    const xrefSearch = document.getElementById("xrefSearchInput");
+    if (xrefSearch) {
+      let xrefTimer = null;
+      xrefSearch.addEventListener("input", (e) => {
+        Store.xrefSearch = e.target.value;
+        clearTimeout(xrefTimer);
+        xrefTimer = setTimeout(() => {
+          if (!Views.updateXrefPanel()) render();
+        }, 50);
       });
     }
 
@@ -218,7 +290,7 @@
   }
 
   // =========================================================================
-  // Data Actions
+  // Race-Safe Data Actions
   // =========================================================================
 
   async function switchView(view) {
@@ -258,9 +330,9 @@
     }
   }
 
-  async function loadDoctor(checkDevices = false) {
+  async function loadDoctor(checkDevices = false, forceRefresh = false) {
     try {
-      const doc = await API.doctor(checkDevices);
+      const doc = await API.doctor(checkDevices, forceRefresh);
       Store.doctor = doc;
       Store.degraded.doctor = false;
       const dot = document.getElementById("doctorDot");
@@ -275,7 +347,7 @@
         meta.textContent = t("nav.engines_meta", { ready, total: engs.length });
       }
       return doc;
-    } catch (err) {
+    } catch (_) {
       Store.degraded.doctor = true;
       const dot = document.getElementById("doctorDot");
       const meta = document.getElementById("doctorEnginesMeta");
@@ -401,10 +473,13 @@
 
   async function runScan() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.scan = true;
+    Store.errors.overview = "";
     render();
     try {
-      const res = await API.scanSample(Store.activeSample.id);
+      const res = await API.scanSample(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.activeSample.scan_result = res.scan;
       await refreshSamples();
       UI.toast(
@@ -412,6 +487,7 @@
         "ok"
       );
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.overview = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.scan = false;
@@ -421,12 +497,16 @@
 
   async function runInspect(refresh = false) {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.inspect = true;
+    Store.errors.overview = "";
     render();
     try {
-      const res = await API.inspectSample(Store.activeSample.id, refresh);
+      const res = await API.inspectSample(sampleId, refresh);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.activeSample.inspect_result = res.inspect;
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.overview = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.inspect = false;
@@ -436,79 +516,159 @@
 
   async function loadDexList() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     try {
-      const res = await API.listDex(Store.activeSample.id);
+      const res = await API.listDex(sampleId);
+      if (Store.activeSampleId !== sampleId) return;
       Store.dex.list = res.dex_files || [];
       if (Store.dex.list.length && !Store.dex.selectedDex) {
         Store.dex.selectedDex = Store.dex.list[0].name;
       }
       render();
-      if (Store.dex.selectedDex) await loadDexClasses();
+      if (Store.dex.selectedDex) await loadDexClasses(false);
     } catch (err) {
       UI.toast(err.message, "danger");
     }
   }
 
-  async function loadDexClasses() {
+  async function loadDexClasses(inPlace = false) {
     if (!Store.activeSample || !Store.dex.selectedDex) return;
+    const sampleId = Store.activeSample.id;
+    const dexName = Store.dex.selectedDex;
+    const reqId = ++dexClassReqSeq;
     try {
-      const page = await API.listClasses(Store.activeSample.id, Store.dex.selectedDex, {
+      const page = await API.listClasses(sampleId, dexName, {
         q: Store.dex.query,
         health: Store.dex.health,
         package: Store.dex.pkg,
         limit: 120,
       });
+      if (reqId !== dexClassReqSeq || Store.activeSampleId !== sampleId || Store.dex.selectedDex !== dexName) {
+        return;
+      }
       Store.dex.classesPage = page;
-      render();
+      if (!inPlace || !Views.updateDexClassPane()) {
+        render();
+      }
     } catch (err) {
-      UI.toast(err.message, "danger");
+      if (reqId === dexClassReqSeq) UI.toast(err.message, "danger");
     }
   }
 
   async function selectClass(clsName) {
-    if (!Store.activeSample || !Store.dex.selectedDex) return;
+    if (!Store.activeSample || !Store.dex.selectedDex || !clsName) return null;
+    const sampleId = Store.activeSample.id;
+    const dexName = Store.dex.selectedDex;
+    const reqId = ++dexDetailReqSeq;
     Store.dex.selectedClass = clsName;
+    Store.dex.methodQuery = "";
     Store.dex.selectedMethodKey = null;
     Store.dex.disasm = null;
     try {
-      Store.dex.classDetail = await API.inspectClass(Store.activeSample.id, Store.dex.selectedDex, clsName);
+      const detail = await API.inspectClass(sampleId, dexName, clsName);
+      if (reqId !== dexDetailReqSeq || Store.activeSampleId !== sampleId || Store.dex.selectedDex !== dexName) {
+        return null;
+      }
+      Store.dex.classDetail = detail;
+      if (detail && detail.name) {
+        Store.dex.selectedClass = detail.name;
+      }
       render();
+      return detail;
     } catch (err) {
-      UI.toast(err.message, "danger");
+      if (reqId === dexDetailReqSeq) UI.toast(err.message, "danger");
+      return null;
     }
   }
 
   async function selectMethod(clsName, methodName, methodIdx) {
-    if (!Store.activeSample || !Store.dex.selectedDex) return;
-    Store.dex.selectedMethodKey = `${methodName}#${methodIdx}`;
+    if (!Store.activeSample || !Store.dex.selectedDex || !clsName || !methodName) return null;
+    const sampleId = Store.activeSample.id;
+    const dexName = Store.dex.selectedDex;
+    const reqId = ++disasmReqSeq;
+    const normIdx = methodIdx !== undefined && methodIdx !== null && methodIdx !== "" ? Number(methodIdx) : undefined;
+    Store.dex.selectedMethodKey = normIdx !== undefined ? `${methodName}#${normIdx}` : null;
     try {
-      Store.dex.disasm = await API.disasmMethod(Store.activeSample.id, Store.dex.selectedDex, clsName, methodName, methodIdx);
+      const dis = await API.disasmMethod(sampleId, dexName, clsName, methodName, normIdx);
+      if (reqId !== disasmReqSeq || Store.activeSampleId !== sampleId || Store.dex.selectedDex !== dexName) {
+        return null;
+      }
+      Store.dex.disasm = dis;
+      if (dis && dis.method_idx !== undefined) {
+        Store.dex.selectedMethodKey = `${dis.method_name || methodName}#${dis.method_idx}`;
+      }
       render();
+      return dis;
     } catch (err) {
-      UI.toast(err.message, "danger");
+      if (reqId === disasmReqSeq) UI.toast(err.message, "danger");
+      return null;
     }
   }
 
-  async function searchDexStrings() {
+  async function jumpToDisasm(dexName, clsName, methName, methIdx) {
+    if (!Store.activeSample || !clsName) return;
+    Store.dex.tab = "classes";
+    Store.view = "inspector";
+    if (!Store.dex.list.length) {
+      const res = await API.listDex(Store.activeSample.id).catch(() => ({ dex_files: [] }));
+      Store.dex.list = res.dex_files || [];
+    }
+    if (dexName && Store.dex.list.some((d) => d.name === dexName)) {
+      Store.dex.selectedDex = dexName;
+    } else if (!Store.dex.selectedDex && Store.dex.list.length) {
+      Store.dex.selectedDex = Store.dex.list[0].name;
+    }
+    await loadDexClasses(false);
+    const detail = await selectClass(clsName);
+    if (methName) {
+      let resolvedIdx = methIdx;
+      if ((resolvedIdx === undefined || resolvedIdx === null || resolvedIdx === "") && detail && Array.isArray(detail.methods)) {
+        const match = detail.methods.find((m) => m.name === methName);
+        if (match) resolvedIdx = match.method_idx;
+      }
+      await selectMethod(detail ? detail.name : clsName, methName, resolvedIdx);
+    }
+  }
+
+  async function searchDexStrings(inPlace = false) {
     if (!Store.activeSample || !Store.dex.selectedDex) return;
+    const sampleId = Store.activeSample.id;
+    const dexName = Store.dex.selectedDex;
+    const reqId = ++dexStringReqSeq;
     try {
-      const res = await API.searchStrings(Store.activeSample.id, Store.dex.selectedDex, Store.dex.stringsQuery, 150);
+      const res = await API.searchStrings(
+        sampleId,
+        dexName,
+        Store.dex.stringsQuery,
+        150,
+        Store.dex.stringCategory
+      );
+      if (reqId !== dexStringReqSeq || Store.activeSampleId !== sampleId || Store.dex.selectedDex !== dexName) {
+        return;
+      }
       Store.dex.stringsHits = res.strings || [];
-      render();
+      if (!inPlace || !Views.updateDexStringsTable()) {
+        render();
+      }
     } catch (err) {
-      UI.toast(err.message, "danger");
+      if (reqId === dexStringReqSeq) UI.toast(err.message, "danger");
     }
   }
 
   async function runVerify() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.verify = true;
+    Store.errors.repair = "";
     render();
     try {
-      Store.verifySummary = await API.runVerify(Store.activeSample.id);
-      Store.activeSample.verify_results = Store.verifySummary.results;
-      UI.toast(t("toast.verified", { count: Store.verifySummary.total }), "ok");
+      const res = await API.runVerify(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
+      Store.verifySummary = res;
+      Store.activeSample.verify_results = res.results;
+      UI.toast(t("toast.verified", { count: res.total }), "ok");
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.repair = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.verify = false;
@@ -518,15 +678,19 @@
 
   async function runRepair() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.repair = true;
+    Store.errors.repair = "";
     render();
     try {
-      const res = await API.runRepair(Store.activeSample.id);
+      const res = await API.runRepair(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.repairResult = res;
       Store.activeSample.repair_diffs = res.diffs;
       if (res.artifact) Store.activeSample.artifacts = [res.artifact, ...(Store.activeSample.artifacts || [])];
       UI.toast(t("toast.repaired", { count: res.total, resolved: res.resolved_issues_total }), "ok");
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.repair = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.repair = false;
@@ -536,13 +700,17 @@
 
   async function runVmp() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.vmp = true;
+    Store.errors.vmp = "";
     render();
     try {
-      const res = await API.runVmp(Store.activeSample.id);
+      const res = await API.runVmp(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.activeSample.vmp_result = res.vmp;
       UI.toast(t("toast.vmp_done", { stubs: res.vmp.vmp_count, total: res.vmp.total_methods }), "ok");
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.vmp = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.vmp = false;
@@ -552,14 +720,18 @@
 
   async function runXref() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.xref = true;
+    Store.errors.vmp = "";
     render();
     try {
-      const res = await API.runXref(Store.activeSample.id);
+      const res = await API.runXref(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.activeSample.xref_result = res.xref;
       Store.vmpTab = "xref";
       UI.toast(t("toast.xref_done", { count: (res.xref.counts || {}).strings || 0 }), "ok");
     } catch (err) {
+      if (Store.activeSampleId === sampleId) Store.errors.vmp = err.message;
       UI.toast(err.message, "danger");
     } finally {
       Store.busy.xref = false;
@@ -569,12 +741,14 @@
 
   async function runRepack() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.repack = true;
     render();
     try {
       const dexSrc = document.getElementById("repackDexSource")?.value || "";
       const strip = document.getElementById("repackStripSigs")?.checked ?? true;
-      const res = await API.runRepack(Store.activeSample.id, dexSrc || null, strip);
+      const res = await API.runRepack(sampleId, dexSrc || null, strip);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.repackResult = res;
       if (res.artifact) Store.activeSample.artifacts = [res.artifact, ...(Store.activeSample.artifacts || [])];
       UI.toast(t("toast.repack_done", { name: res.artifact.name }), "ok");
@@ -588,10 +762,12 @@
 
   async function runFart() {
     if (!Store.activeSample) return;
+    const sampleId = Store.activeSample.id;
     Store.busy.fart = true;
     render();
     try {
-      const res = await API.exportFart(Store.activeSample.id);
+      const res = await API.exportFart(sampleId);
+      if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
       Store.fartResult = res;
       if (res.artifact) Store.activeSample.artifacts = [res.artifact, ...(Store.activeSample.artifacts || [])];
       UI.toast(t("toast.fart_done", { count: res.total_methods }), "ok");
@@ -602,8 +778,6 @@
       render();
     }
   }
-
-  let reportReqSeq = 0;
 
   async function loadReportPreview(format) {
     if (!Store.activeSample) return;
@@ -616,7 +790,6 @@
     render();
     try {
       const txt = await API.fetchReportText(sampleId, format, lang);
-      // Guard against stale async responses after sample/language/format switches
       if (
         reqId !== reportReqSeq ||
         Store.activeSampleId !== sampleId ||
@@ -723,7 +896,10 @@
         refreshJobs();
       },
       cancelled: () => {
-        if (Store.activeJob) Store.activeJob.status = "cancelled";
+        if (Store.activeJob) {
+          Store.activeJob.status = "cancelled";
+          Store.activeJob.phase = "cancelled";
+        }
         Store.sseSource?.close();
         Store.sseSource = null;
         refreshJobs();
@@ -748,6 +924,10 @@
   async function cancelJob(jobId) {
     try {
       await API.cancelJob(jobId);
+      if (Store.activeJob && Store.activeJob.id === jobId) {
+        Store.activeJob.status = "cancelled";
+        Store.activeJob.phase = "cancelled";
+      }
       UI.toast(t("toast.job_cancelled", { id: jobId }), "warn");
       await refreshJobs();
     } catch (err) {
@@ -755,15 +935,55 @@
     }
   }
 
+  async function deleteJob(jobId) {
+    try {
+      await API.deleteJob(jobId);
+      if (Store.activeJobId === jobId) {
+        Store.activeJobId = null;
+        Store.activeJob = null;
+      }
+      await refreshJobs();
+    } catch (err) {
+      UI.toast(err.message, "danger");
+    }
+  }
+
+  async function cleanupJobs() {
+    try {
+      const res = await API.cleanupJobs();
+      if (Store.activeJob && Store.activeJob.status !== "running") {
+        Store.activeJobId = null;
+        Store.activeJob = null;
+      }
+      Store.jobs = res.jobs || [];
+      UI.toast(t("toast.jobs_cleared", { count: Number(res.cleared || 0) }), "muted");
+      render();
+    } catch (err) {
+      UI.toast(err.message, "danger");
+    }
+  }
+
   // =========================================================================
-  // Command Palette (Cmd+K / Ctrl+K)
+  // Modals & Command Palette (Cmd+K / Ctrl+K)
   // =========================================================================
 
   let paletteItems = [];
   let paletteSelectedIdx = 0;
 
+  function openShortcutsModal() {
+    shortcutsModalOpen = true;
+    UI.openModal(t("shortcuts.title"), Views.renderShortcutsModalHtml());
+  }
+
+  async function openDoctorModal() {
+    shortcutsModalOpen = false;
+    UI.openModal(t("doctor.title"), Views.renderDoctorModalHtml(Store.doctor));
+    const fresh = await loadDoctor(true, true);
+    if (fresh) UI.openModal(t("doctor.title"), Views.renderDoctorModalHtml(fresh));
+  }
+
   function updatePaletteSelection(nextIdx) {
-    const visibleCount = Math.min(14, paletteItems.length);
+    const visibleCount = Math.min(16, paletteItems.length);
     if (!visibleCount) return;
     paletteSelectedIdx = ((nextIdx % visibleCount) + visibleCount) % visibleCount;
     const list = document.getElementById("paletteList");
@@ -779,33 +999,53 @@
 
   function buildPaletteCommands() {
     const cmds = [
-      { label: t("palette.cmd.ai"), cat: "AI", run: () => AI?.openSettingsModal() },
-      { label: t("palette.cmd.workspace"), cat: "WS", run: () => Workspace?.openManagerModal() },
-      { label: t("palette.cmd.guide"), cat: "GUIDE", run: () => Onboarding?.openWelcomeModal() },
-      { label: t("palette.cmd.lang"), cat: "I18N", run: () => I18n?.toggleLang() },
-      { label: t("nav.samples"), cat: "NAV", run: () => switchView("samples") },
-      { label: t("nav.overview"), cat: "NAV", run: () => switchView("overview") },
-      { label: t("nav.inspector"), cat: "NAV", run: () => switchView("inspector") },
-      { label: t("nav.repair"), cat: "NAV", run: () => switchView("repair") },
-      { label: t("nav.vmp"), cat: "NAV", run: () => switchView("vmp") },
-      { label: t("nav.pipeline"), cat: "NAV", run: () => switchView("pipeline") },
-      { label: t("nav.reports"), cat: "NAV", run: () => switchView("reports") },
-      { label: t("palette.cmd.theme"), cat: "UI", run: () => Store.setTheme(Store.theme === "dark" ? "light" : "dark") },
-      { label: t("palette.cmd.doctor"), cat: "SYS", run: () => openDoctorModal() },
-      { label: t("palette.cmd.drawer"), cat: "SYS", run: () => setDrawerOpen(!Store.drawerOpen) },
+      { label: t("nav.samples"), cat: "NAV", kbd: "1", kw: "intake upload apk dex vault", run: () => switchView("samples") },
+      { label: t("nav.overview"), cat: "NAV", kbd: "2", kw: "scan packer intelligence manifest risk", run: () => switchView("overview") },
+      { label: t("nav.inspector"), cat: "NAV", kbd: "3", kw: "dex disasm bytecode classes methods strings", run: () => switchView("inspector") },
+      { label: t("nav.vmp"), cat: "NAV", kbd: "4", kw: "vmp native elf xref ioc reflection", run: () => switchView("vmp") },
+      { label: t("nav.repair"), cat: "NAV", kbd: "5", kw: "repair verify checksum header diff", run: () => switchView("repair") },
+      { label: t("nav.pipeline"), cat: "NAV", kbd: "6", kw: "pipeline dump frida ebpf repack fart", run: () => switchView("pipeline") },
+      { label: t("nav.reports"), cat: "NAV", kbd: "7", kw: "report html markdown sarif json export", run: () => switchView("reports") },
+      { label: t("palette.cmd.doctor"), cat: "SYS", kbd: "D", kw: "doctor adb frida environment health", run: () => openDoctorModal() },
+      { label: t("palette.cmd.drawer"), cat: "SYS", kbd: "T", kw: "tasks jobs sse logs cancel", run: () => setDrawerOpen(!Store.drawerOpen) },
+      { label: t("palette.cmd.workspace"), cat: "WS", kbd: "W", kw: "workspace sqlite backup history", run: () => Workspace?.openManagerModal() },
+      { label: t("palette.cmd.ai"), cat: "AI", kw: "ai copilot model openai claude gemini ollama", run: () => AI?.openSettingsModal() },
+      { label: t("shortcuts.title"), cat: "UI", kbd: "?", kw: "keyboard shortcuts hotkeys help", run: () => openShortcutsModal() },
+      { label: t("palette.cmd.theme"), cat: "UI", kw: "dark light theme mode", run: () => Store.setTheme(Store.theme === "dark" ? "light" : "dark") },
+      { label: t("palette.cmd.lang"), cat: "I18N", kw: "language english chinese zh en", run: () => I18n?.toggleLang() },
+      { label: t("palette.cmd.guide"), cat: "GUIDE", kw: "onboarding welcome tour guide", run: () => Onboarding?.openWelcomeModal() },
     ];
     if (Store.activeSample) {
-      if (Store.activeSample.kind === "apk") {
-        cmds.push({ label: `${t("overview.run_scan")}: ${Store.activeSample.name}`, cat: "ACTION", run: () => runScan() });
+      const s = Store.activeSample;
+      if (s.kind === "apk") {
+        cmds.push({ label: `${t("overview.run_scan")}: ${s.name}`, cat: "ACTION", kw: "scan packer", run: () => { switchView("overview"); runScan(); } });
       }
-      cmds.push({ label: `${t("repair.btn_verify")}: ${Store.activeSample.name}`, cat: "ACTION", run: () => { switchView("repair"); runVerify(); } });
-      cmds.push({ label: `${t("vmp.btn_vmp")}: ${Store.activeSample.name}`, cat: "ACTION", run: () => { switchView("vmp"); runVmp(); } });
+      cmds.push({ label: `${t("repair.btn_verify")}: ${s.name}`, cat: "ACTION", kw: "verify dex", run: () => { switchView("repair"); runVerify(); } });
+      cmds.push({ label: `${t("repair.btn_repair")}: ${s.name}`, cat: "ACTION", kw: "repair fix dex", run: () => { switchView("repair"); runRepair(); } });
+      cmds.push({ label: `${t("vmp.btn_vmp")}: ${s.name}`, cat: "ACTION", kw: "vmp stub", run: () => { switchView("vmp"); runVmp(); } });
+      cmds.push({ label: `${t("vmp.btn_xref")}: ${s.name}`, cat: "ACTION", kw: "xref ioc url ip", run: () => { switchView("vmp"); runXref(); } });
+      if (s.sha256) {
+        cmds.push({ label: `${t("palette.cmd.copy_sha")}: ${s.name}`, cat: "COPY", kw: "copy sha256 hash", run: () => UI.copyText(s.sha256, "SHA-256") });
+      }
+    }
+    if (Store.jobs.some((j) => j.status !== "running")) {
+      cmds.push({ label: t("drawer.clear_finished"), cat: "SYS", kw: "clear cleanup finished jobs", run: () => cleanupJobs() });
     }
     Store.samples.forEach((s) => {
-      cmds.push({ label: `${s.name} [${s.kind.toUpperCase()}]`, cat: "VAULT", run: () => selectSample(s.id, "overview") });
+      cmds.push({
+        label: `${s.name} [${String(s.kind || "").toUpperCase()}]`,
+        cat: "VAULT",
+        kw: `${s.sha256 || ""} ${s.packer || ""}`,
+        run: () => selectSample(s.id, "overview"),
+      });
     });
     (Store.localLibrary.items || []).slice(0, 20).forEach((it) => {
-      cmds.push({ label: `${t("samples.local.import_btn")}: ${it.display_path}`, cat: "LOCAL", run: () => importLocal(it.path) });
+      cmds.push({
+        label: `${t("samples.local.import_btn")}: ${it.display_path}`,
+        cat: "LOCAL",
+        kw: "mount local import",
+        run: () => importLocal(it.path),
+      });
     });
     return cmds;
   }
@@ -813,16 +1053,28 @@
   function renderPalette(query) {
     const list = document.getElementById("paletteList");
     if (!list) return;
-    const q = (query || "").trim().toLowerCase();
-    paletteItems = buildPaletteCommands().filter((c) => !q || `${c.label} ${c.cat}`.toLowerCase().includes(q));
+    const tokens = (query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    paletteItems = buildPaletteCommands().filter((c) => {
+      if (!tokens.length) return true;
+      const hay = `${c.label} ${c.cat} ${c.kw || ""}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
     paletteSelectedIdx = 0;
-    list.innerHTML = paletteItems
-      .slice(0, 14)
-      .map(
-        (c, i) =>
-          `<button class="palette-item ${i === 0 ? "selected" : ""}" type="button" data-palette-idx="${i}"><span>${UI.esc(c.label)}</span><span class="palette-cat">${UI.esc(c.cat)}</span></button>`
-      )
-      .join("") || `<div style="padding:14px;color:var(--text-muted);text-align:center">${UI.esc(t("palette.empty"))}</div>`;
+    list.innerHTML =
+      paletteItems
+        .slice(0, 16)
+        .map(
+          (c, i) => `
+            <button class="palette-item ${i === 0 ? "selected" : ""}" type="button" data-palette-idx="${i}">
+              <span>${UI.esc(c.label)}</span>
+              <span class="palette-item-meta">
+                ${c.kbd ? `<kbd class="palette-kbd mono">${UI.esc(c.kbd)}</kbd>` : ""}
+                <span class="palette-cat">${UI.esc(c.cat)}</span>
+              </span>
+            </button>
+          `
+        )
+        .join("") || `<div style="padding:14px;color:var(--text-muted);text-align:center">${UI.esc(t("palette.empty"))}</div>`;
   }
 
   function openPalette() {
@@ -840,10 +1092,30 @@
     if (bg) bg.hidden = true;
   }
 
-  async function openDoctorModal() {
-    UI.openModal(t("doctor.title"), Views.renderDoctorModalHtml(Store.doctor));
-    const fresh = await loadDoctor(true);
-    if (fresh) UI.openModal(t("doctor.title"), Views.renderDoctorModalHtml(fresh));
+  function isEditableTarget(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+  }
+
+  function hasOpenModalOrOverlay() {
+    const ids = ["dialogBackdrop", "paletteBackdrop", "modalBackdrop", "onboardBackdrop", "spotlightLayer"];
+    return ids.some((id) => {
+      const el = document.getElementById(id);
+      return Boolean(el && !el.hidden);
+    });
+  }
+
+  function focusPrimaryViewFilter() {
+    const viewport = document.getElementById("workspaceViewport");
+    const inp = viewport ? viewport.querySelector('[data-primary-filter="1"]') : null;
+    if (inp && typeof inp.focus === "function") {
+      inp.focus();
+      if (typeof inp.select === "function") inp.select();
+      return true;
+    }
+    openPalette();
+    return false;
   }
 
   // =========================================================================
@@ -852,6 +1124,13 @@
 
   function initEvents() {
     document.addEventListener("click", (e) => {
+      const copyBtn = e.target.closest('[data-action="copy-text"]');
+      if (copyBtn) {
+        e.stopPropagation();
+        UI.copyText(copyBtn.dataset.copy || "", copyBtn.dataset.copyLabel || "");
+        return;
+      }
+
       const navBtn = e.target.closest(".nav-item[data-view]");
       if (navBtn) {
         switchView(navBtn.dataset.view);
@@ -872,6 +1151,10 @@
 
       if (action === "set-lang") {
         I18n?.setLang(act.dataset.lang);
+      } else if (action === "open-palette") {
+        openPalette();
+      } else if (action === "open-shortcuts") {
+        openShortcutsModal();
       } else if (action === "open-welcome") {
         Onboarding?.openWelcomeModal();
       } else if (action === "close-welcome") {
@@ -899,6 +1182,7 @@
       } else if (action === "open-doctor") {
         openDoctorModal();
       } else if (action === "open-ws-manager") {
+        shortcutsModalOpen = false;
         Workspace?.openManagerModal();
       } else if (action === "ws-activate") {
         Workspace?.activateWorkspace(act.dataset.id);
@@ -925,18 +1209,19 @@
         Workspace?.toggleMethodBookmark(act.dataset.dex, act.dataset.class, act.dataset.method, act.dataset.idx);
       } else if (action === "remove-bookmark") {
         Workspace?.removeBookmark(act.dataset.key);
-      } else if (action === "jump-bookmark") {
-        const dexName = act.dataset.dex;
-        const clsName = act.dataset.class;
-        const methName = act.dataset.method;
-        const methIdx = act.dataset.idx;
-        switchView("inspector").then(async () => {
-          if (dexName) Store.dex.selectedDex = dexName;
-          await loadDexClasses();
-          await selectClass(clsName);
-          await selectMethod(clsName, methName, methIdx);
-        });
+      } else if (action === "jump-bookmark" || action === "jump-disasm") {
+        jumpToDisasm(act.dataset.dex, act.dataset.class, act.dataset.method, act.dataset.idx);
+      } else if (action === "copy-disasm") {
+        const text = Views.formatDisasmPlainText(Store.dex.disasm, Store.dex.selectedDex);
+        if (text) UI.copyText(text, t("inspector.copy_disasm"));
+      } else if (action === "copy-all-iocs") {
+        const lines = Views.collectAllXrefIocLines(Store.activeSample?.xref_result);
+        if (lines.length) UI.copyText(lines.join("\n"), `IOCs (${lines.length})`);
+      } else if (action === "xref-cat") {
+        Store.xrefCategory = act.dataset.cat || "all";
+        render();
       } else if (action === "open-ai-settings") {
+        shortcutsModalOpen = false;
         AI?.openSettingsModal();
       } else if (action === "ai-preset") {
         AI?.selectPreset(act.dataset.provider);
@@ -957,7 +1242,7 @@
         if (dis) {
           AI?.runModuleAnalysis("method", {
             dex_name: Store.dex.selectedDex,
-            class_name: dis.class_name || Store.dex.selectedClass || "",
+            class_name: dis.class_descriptor || dis.class_name || Store.dex.selectedClass || "",
             method_name: dis.method_name || "",
             method_idx: dis.method_idx,
             disasm: dis,
@@ -1006,18 +1291,19 @@
       } else if (action === "dex-tab") {
         Store.dex.tab = act.dataset.tab;
         render();
-        if (Store.dex.tab === "strings" && !Store.dex.stringsHits.length) searchDexStrings();
+        if (Store.dex.tab === "strings" && !Store.dex.stringsHits.length) searchDexStrings(false);
       } else if (action === "filter-classes") {
         Store.dex.query = document.getElementById("dexClassSearch")?.value || "";
         Store.dex.health = document.getElementById("dexHealthFilter")?.value || "";
-        loadDexClasses();
+        loadDexClasses(true);
       } else if (action === "select-class") {
         selectClass(act.dataset.class);
       } else if (action === "select-method") {
         selectMethod(act.dataset.class, act.dataset.method, act.dataset.idx);
       } else if (action === "search-strings") {
         Store.dex.stringsQuery = document.getElementById("dexStringsInput")?.value || "";
-        searchDexStrings();
+        Store.dex.stringCategory = document.getElementById("dexStringCategory")?.value || "";
+        searchDexStrings(true);
       } else if (action === "run-verify") {
         runVerify();
       } else if (action === "run-repair") {
@@ -1041,6 +1327,10 @@
         inspectJob(act.dataset.id);
       } else if (action === "cancel-job") {
         cancelJob(act.dataset.id);
+      } else if (action === "delete-job") {
+        deleteJob(act.dataset.id);
+      } else if (action === "cleanup-jobs") {
+        cleanupJobs();
       }
     });
 
@@ -1058,9 +1348,15 @@
     document.getElementById("btnCloseDrawer")?.addEventListener("click", () => setDrawerOpen(false));
     document.getElementById("btnRefreshJobs")?.addEventListener("click", () => refreshJobs());
     document.getElementById("btnOpenDoctor")?.addEventListener("click", () => openDoctorModal());
-    document.getElementById("btnCloseModal")?.addEventListener("click", () => UI.closeModal());
+    document.getElementById("btnCloseModal")?.addEventListener("click", () => {
+      shortcutsModalOpen = false;
+      UI.closeModal();
+    });
     document.getElementById("modalBackdrop")?.addEventListener("click", (e) => {
-      if (e.target.id === "modalBackdrop") UI.closeModal();
+      if (e.target.id === "modalBackdrop") {
+        shortcutsModalOpen = false;
+        UI.closeModal();
+      }
     });
     document.getElementById("btnCloseDialog")?.addEventListener("click", () => UI.closeDialog(null));
     document.getElementById("dialogBackdrop")?.addEventListener("click", (e) => {
@@ -1096,6 +1392,7 @@
       }
     });
 
+    // Global Power-User Keyboard Shortcuts
     document.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -1104,17 +1401,68 @@
         else openPalette();
         return;
       }
+
       if (e.key === "Escape") {
         const dlg = document.getElementById("dialogBackdrop");
         if (dlg && !dlg.hidden) {
           UI.closeDialog(null);
           return;
         }
-        closePalette();
-        UI.closeModal();
-        if (Onboarding?.isWelcomeOpen()) Onboarding.closeWelcomeModal();
-        if (Onboarding?.isTourActive()) Onboarding.endTour();
-        setDrawerOpen(false);
+        const pal = document.getElementById("paletteBackdrop");
+        if (pal && !pal.hidden) {
+          closePalette();
+          return;
+        }
+        const mod = document.getElementById("modalBackdrop");
+        if (mod && !mod.hidden) {
+          shortcutsModalOpen = false;
+          UI.closeModal();
+          return;
+        }
+        if (Onboarding?.isWelcomeOpen()) {
+          Onboarding.closeWelcomeModal();
+          return;
+        }
+        if (Onboarding?.isTourActive()) {
+          Onboarding.endTour();
+          return;
+        }
+        if (Store.drawerOpen) {
+          setDrawerOpen(false);
+          return;
+        }
+        if (isEditableTarget(document.activeElement)) {
+          document.activeElement.blur();
+        }
+        return;
+      }
+
+      if (isEditableTarget(e.target) || hasOpenModalOrOverlay() || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+
+      if (e.key === "/") {
+        e.preventDefault();
+        focusPrimaryViewFilter();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        openShortcutsModal();
+      } else if (e.key >= "1" && e.key <= "7") {
+        const targetView = VIEW_SHORTCUT_ORDER[Number(e.key) - 1];
+        if (targetView) {
+          e.preventDefault();
+          switchView(targetView);
+        }
+      } else if (e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        openDoctorModal();
+      } else if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        setDrawerOpen(!Store.drawerOpen);
+        if (Store.drawerOpen) refreshJobs();
+      } else if (e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        Workspace?.openManagerModal();
       }
     });
 
@@ -1125,6 +1473,7 @@
         Onboarding?.onLangChange();
         if (Workspace?.isManagerOpen()) Workspace.renderManagerModal();
         if (AI?.isSettingsOpen()) AI.renderSettingsModal();
+        if (shortcutsModalOpen) UI.openModal(t("shortcuts.title"), Views.renderShortcutsModalHtml());
         if (Store.activeSample && Store.view === "pipeline") {
           Pipeline?.refreshPlan(Store.pipeline.mode);
         }
@@ -1161,7 +1510,10 @@
     refreshSamples,
     refreshJobs,
     subscribeJob,
+    jumpToDisasm,
     openDoctorModal,
+    openShortcutsModal,
+    openPalette,
   };
 
   document.addEventListener("DOMContentLoaded", boot);

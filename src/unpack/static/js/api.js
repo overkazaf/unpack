@@ -14,6 +14,7 @@
       const err = new Error(data.error || `HTTP ${resp.status}`);
       err.status = resp.status;
       err.code = data.code || "HTTP_ERROR";
+      err.hint = data.hint || "";
       throw err;
     }
     return data;
@@ -34,8 +35,8 @@
 
   const API = {
     health: () => requestJSON("/api/v1/health"),
-    doctor: (checkDevices = true) =>
-      requestJSON(`/api/v1/doctor${qs({ check_devices: checkDevices })}`),
+    doctor: (checkDevices = true, refresh = false) =>
+      requestJSON(`/api/v1/doctor${qs({ check_devices: checkDevices, refresh: refresh || undefined })}`),
     localLibrary: () => requestJSON("/api/v1/local-library"),
 
     listSamples: () => requestJSON("/api/v1/samples"),
@@ -85,10 +86,17 @@
         })}`
       ),
 
-    searchStrings: (id, dexName, q, limit = 100) =>
+    searchStrings: (id, dexName, q, limit = 150, category = "") =>
       requestJSON(
-        `/api/v1/samples/${encodeURIComponent(id)}/dex/${encodeURIComponent(dexName)}/strings${qs({ q, limit })}`
+        `/api/v1/samples/${encodeURIComponent(id)}/dex/${encodeURIComponent(dexName)}/strings${qs({
+          q,
+          limit,
+          category,
+        })}`
       ),
+
+    listSampleIocs: (id, params) =>
+      requestJSON(`/api/v1/samples/${encodeURIComponent(id)}/iocs${qs(params)}`),
 
     runVmp: (id, dexName) =>
       requestJSON(`/api/v1/samples/${encodeURIComponent(id)}/vmp`, {
@@ -97,7 +105,7 @@
         body: JSON.stringify(dexName ? { dex_name: dexName } : {}),
       }),
 
-    runXref: (id, dexName, limit = 100) =>
+    runXref: (id, dexName, limit = 120) =>
       requestJSON(`/api/v1/samples/${encodeURIComponent(id)}/xref`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -176,6 +184,10 @@
     getJob: (jobId) => requestJSON(`/api/v1/jobs/${encodeURIComponent(jobId)}`),
     cancelJob: (jobId) =>
       requestJSON(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
+    deleteJob: (jobId) =>
+      requestJSON(`/api/v1/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" }),
+    cleanupJobs: () =>
+      requestJSON("/api/v1/jobs/cleanup", { method: "POST" }),
 
     // Persistent Workspaces & Notes
     listWorkspaces: () => requestJSON("/api/v1/workspaces"),

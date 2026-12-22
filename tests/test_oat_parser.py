@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import struct
-from pathlib import Path
 
 import pytest
 
-from unpack.repair.oat_parser import OatParser, OatInfo, OAT_MAGIC
+from unpack.repair.oat_parser import OatParser
 
 
 def _build_minimal_oat_with_dex(dex_data: bytes) -> bytearray:
