@@ -1,18 +1,32 @@
-"""Shared filesystem, hashing, timestamp, and filename-sanitization helpers."""
+"""Shared filesystem, archive safety, hashing, timestamp, and filename-sanitization helpers."""
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 _SAFE_CHAR_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_UNDERSCORE_RE = re.compile(r"_+")
+_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+
+DEFAULT_MAX_ZIP_ENTRY_BYTES = 16 * 1024 * 1024
+DEFAULT_MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024
+DEFAULT_MAX_ZIP_ENTRIES = 50_000
+DEFAULT_MAX_ZIP_RATIO = 200.0
+_RATIO_ENFORCEMENT_FLOOR_BYTES = 1024 * 1024
+
+
+class ZipSafetyError(ValueError):
+    """Raised when an untrusted archive entry fails traversal or zip-bomb checks."""
 
 
 def utc_now_iso() -> str:
@@ -62,10 +76,8 @@ def atomic_write_json(
         if mode is not None and os.name == "posix":
             os.chmod(path, mode)
     except Exception:
-        try:
+        with contextlib.suppress(OSError):
             tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise
 
 
@@ -112,10 +124,161 @@ def sanitize_filename(
     return cleaned
 
 
+def is_safe_zip_member(member_name: str) -> bool:
+    """Return True iff ``member_name`` is a relative archive path free of traversal."""
+    if not member_name or "\x00" in member_name:
+        return False
+    if member_name.startswith(("/", "\\")) or "\\" in member_name:
+        return False
+    if _DRIVE_PREFIX_RE.match(member_name):
+        return False
+    parts = [p for p in member_name.split("/") if p != ""]
+    if not parts:
+        return False
+    return all(part not in (".", "..") for part in parts)
+
+
+def safe_resolve_child(base_dir: Path, relative_path: str | Path) -> Path:
+    """Resolve ``relative_path`` strictly inside ``base_dir``, blocking zip-slip & symlinks."""
+    rel_str = str(relative_path)
+    if not is_safe_zip_member(rel_str):
+        raise ZipSafetyError(f"Unsafe archive relative path: {rel_str!r}")
+    root = base_dir.resolve()
+    candidate = (root / rel_str).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ZipSafetyError(
+            f"Archive path {rel_str!r} escapes destination directory {str(base_dir)!r}"
+        ) from exc
+    return candidate
+
+
+def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+    unix_mode = (info.external_attr >> 16) & 0xFFFF
+    return unix_mode != 0 and stat.S_ISLNK(unix_mode)
+
+
+def safe_read_zip_entry(
+    zf: zipfile.ZipFile,
+    member: str | zipfile.ZipInfo,
+    *,
+    max_uncompressed_bytes: int = DEFAULT_MAX_ZIP_ENTRY_BYTES,
+    max_ratio: float = DEFAULT_MAX_ZIP_RATIO,
+    chunk_size: int = 65536,
+) -> bytes:
+    """Read an archive member with streaming byte-budget and compression-ratio enforcement.
+
+    Protects against both honest large entries and adversarial zip bombs whose
+    central-directory ``file_size`` header is spoofed below the real inflate size.
+    """
+    info = member if isinstance(member, zipfile.ZipInfo) else zf.getinfo(member)
+    if not is_safe_zip_member(info.filename):
+        raise ZipSafetyError(f"Unsafe zip member path: {info.filename!r}")
+    if _is_zip_symlink(info):
+        raise ZipSafetyError(f"Refusing symlink zip entry: {info.filename!r}")
+    if max_uncompressed_bytes <= 0:
+        raise ValueError("max_uncompressed_bytes must be positive")
+    if info.file_size < 0 or info.file_size > max_uncompressed_bytes:
+        raise ZipSafetyError(
+            f"Zip entry {info.filename!r} declared size ({info.file_size} B) "
+            f"exceeds limit ({max_uncompressed_bytes} B)"
+        )
+    if (
+        max_ratio > 0
+        and info.file_size >= _RATIO_ENFORCEMENT_FLOOR_BYTES
+        and (info.file_size / max(1, info.compress_size)) > max_ratio
+    ):
+        raise ZipSafetyError(
+            f"Zip entry {info.filename!r} exceeds max compression ratio ({max_ratio:.1f}x)"
+        )
+
+    chunks: list[bytes] = []
+    total = 0
+    read_step = max(4096, chunk_size)
+    with zf.open(info, "r") as entry_stream:
+        while True:
+            piece = entry_stream.read(read_step)
+            if not piece:
+                break
+            total += len(piece)
+            if total > max_uncompressed_bytes:
+                raise ZipSafetyError(
+                    f"Zip entry {info.filename!r} inflated past limit ({max_uncompressed_bytes} B)"
+                )
+            if (
+                max_ratio > 0
+                and total >= _RATIO_ENFORCEMENT_FLOOR_BYTES
+                and (total / max(1, info.compress_size)) > max_ratio
+            ):
+                raise ZipSafetyError(
+                    f"Zip entry {info.filename!r} stream exceeded max compression ratio ({max_ratio:.1f}x)"
+                )
+            chunks.append(piece)
+
+    return b"".join(chunks)
+
+
+def safe_extract_zip(
+    zf: zipfile.ZipFile,
+    dest_dir: Path,
+    *,
+    max_entries: int = DEFAULT_MAX_ZIP_ENTRIES,
+    max_total_uncompressed_bytes: int = DEFAULT_MAX_ZIP_TOTAL_BYTES,
+    max_single_entry_bytes: int = 128 * 1024 * 1024,
+    max_ratio: float = DEFAULT_MAX_ZIP_RATIO,
+) -> list[Path]:
+    """Safely extract archive members into ``dest_dir`` with traversal, symlink, and bomb guards."""
+    infos = zf.infolist()
+    if len(infos) > max_entries:
+        raise ZipSafetyError(
+            f"Archive contains {len(infos)} entries, exceeding max_entries={max_entries}"
+        )
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+    cumulative_bytes = 0
+
+    for info in infos:
+        if info.is_dir():
+            continue
+        if _is_zip_symlink(info):
+            raise ZipSafetyError(f"Refusing symlink zip entry: {info.filename!r}")
+        out_path = safe_resolve_child(dest_dir, info.filename)
+        remaining_budget = max_total_uncompressed_bytes - cumulative_bytes
+        if remaining_budget <= 0:
+            raise ZipSafetyError(
+                f"Archive exceeded total uncompressed budget ({max_total_uncompressed_bytes} B)"
+            )
+        entry_cap = min(max_single_entry_bytes, remaining_budget)
+        payload = safe_read_zip_entry(
+            zf,
+            info,
+            max_uncompressed_bytes=entry_cap,
+            max_ratio=max_ratio,
+        )
+        cumulative_bytes += len(payload)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(payload)
+        extracted.append(out_path)
+
+    return extracted
+
+
 __all__ = [
+    "DEFAULT_MAX_ZIP_ENTRIES",
+    "DEFAULT_MAX_ZIP_ENTRY_BYTES",
+    "DEFAULT_MAX_ZIP_RATIO",
+    "DEFAULT_MAX_ZIP_TOTAL_BYTES",
+    "ZipSafetyError",
     "atomic_write_json",
     "file_sha256",
+    "is_safe_zip_member",
     "resolve_unpack_home",
+    "safe_extract_zip",
+    "safe_read_zip_entry",
+    "safe_resolve_child",
     "sanitize_filename",
     "utc_now_iso",
 ]
+

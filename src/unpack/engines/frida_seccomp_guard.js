@@ -60,6 +60,20 @@ var ARCH_SPECS = {
     sigactionSyscalls: [13], // rt_sigaction
     exitGroupNr: 231,
   },
+  ia32: {
+    seccompNr: 354,
+    auditArch: 0x40000003, // AUDIT_ARCH_I386
+    signalSyscalls: [
+      { nr: 37, signalArg: 1, name: "kill" },
+      { nr: 238, signalArg: 1, name: "tkill" },
+      { nr: 270, signalArg: 2, name: "tgkill" },
+      { nr: 178, signalArg: 1, name: "rt_sigqueueinfo" },
+      { nr: 335, signalArg: 2, name: "rt_tgsigqueueinfo" },
+      { nr: 424, signalArg: 1, name: "pidfd_send_signal" },
+    ],
+    sigactionSyscalls: [174, 67], // rt_sigaction, sigaction
+    exitGroupNr: 252,
+  },
 };
 
 function buildSeccompPlan(arch) {
@@ -194,15 +208,29 @@ function installFridaSeccompGuard() {
   // PR_SET_NO_NEW_PRIVS = 38
   var noNewPrivsResult = prctlNative(38, 1, 0, 0, 0);
   var filterResult = -1;
+  var filterErrno = 0;
+  var tsyncAttempts = 0;
   if (noNewPrivsResult === 0) {
     // SECCOMP_SET_MODE_FILTER = 1, SECCOMP_FILTER_FLAG_TSYNC = 1
     // Returns 0 iff ALL threads in the thread group synchronized;
     // returns >0 (failing TID) if a sibling thread could not sync, or -1 on error.
-    var rawRes = syscallNative(plan.seccompNr, 1, 1, program);
-    filterResult = typeof rawRes === "number" ? rawRes : rawRes.toNumber();
+    // Retry up to 3 times on transient sibling-thread race (>0) or EINTR (errno=4).
+    for (var attempt = 0; attempt < 3; attempt++) {
+      tsyncAttempts++;
+      var rawRes = syscallNative(plan.seccompNr, 1, 1, program);
+      filterResult = typeof rawRes === "number" ? rawRes : rawRes.toNumber();
+      filterErrno =
+        filterResult === 0 || !getErrnoNative ? 0 : getErrnoNative().readS32();
+      if (filterResult === 0) {
+        break;
+      }
+      if (filterResult < 0 && filterErrno !== 4) {
+        break;
+      }
+    }
+  } else if (getErrnoNative) {
+    filterErrno = getErrnoNative().readS32();
   }
-  var filterErrno =
-    filterResult === 0 || !getErrnoNative ? 0 : getErrnoNative().readS32();
 
   var postThreads = preThreads;
   try {
@@ -226,6 +254,7 @@ function installFridaSeccompGuard() {
     filter_errno: filterErrno,
     no_new_privs_result: noNewPrivsResult,
     instruction_count: insns.length,
+    tsync_attempts: tsyncAttempts,
   });
 }
 

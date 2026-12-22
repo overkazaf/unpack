@@ -61,6 +61,19 @@ var unpackDiagnostics = {
         }
     },
 
+    _isSystemAddr: function (addr) {
+        try {
+            if (!addr) return false;
+            var mod = Process.findModuleByAddress(ptr(addr));
+            if (!mod || !mod.path) return false;
+            return mod.path.indexOf('/system/') === 0 ||
+                   mod.path.indexOf('/apex/') === 0 ||
+                   mod.path.indexOf('/vendor/') === 0;
+        } catch (e) {
+            return false;
+        }
+    },
+
     _shortBacktrace: function (ctx) {
         try {
             if (!ctx) return [];
@@ -106,8 +119,9 @@ var unpackDiagnostics = {
                         var targetTid = hasTidArg ? args[1].toInt32() : null;
                         var sig = args[sigArgIdx].toInt32();
                         var disposition = 'observed';
-                        // Neutralize user-space self/group SIGTRAP(5) sends when antiDetect is active
-                        if (typeof antiDetect !== 'undefined' && antiDetect.enabled && sig === 5) {
+                        // Neutralize user-space self/group SIGTRAP(5), SIGABRT(6), SIGKILL(9) when antiDetect is active
+                        if (typeof antiDetect !== 'undefined' && antiDetect.enabled &&
+                            (sig === 5 || sig === 6 || sig === 9)) {
                             if (targetPid === 0 || targetPid === Process.id || !hasTidArg) {
                                 args[sigArgIdx] = ptr(0);
                                 disposition = 'rewritten_sig0';
@@ -134,6 +148,7 @@ var unpackDiagnostics = {
         attachKillLike('tgkill', 2, true);
         attachKillLike('rt_sigqueueinfo', 1, false);
         attachKillLike('rt_tgsigqueueinfo', 2, true);
+        attachKillLike('pidfd_send_signal', 1, false);
 
         var raisePtr = Module.findExportByName(libc, 'raise');
         if (raisePtr) {
@@ -248,12 +263,85 @@ var unpackDiagnostics = {
         } catch (e) {}
     },
 
+    hookExitAndSeccomp: function () {
+        var self = this;
+        var pthreadExitPtr = Module.findExportByName('libc.so', 'pthread_exit');
+        var pthreadExitFn = pthreadExitPtr
+            ? new NativeFunction(pthreadExitPtr, 'void', ['pointer'])
+            : null;
+
+        ['exit', '_exit', '_Exit'].forEach(function (name) {
+            var fnPtr = Module.findExportByName('libc.so', name);
+            if (!fnPtr) return;
+            try {
+                Interceptor.attach(fnPtr, {
+                    onEnter: function (args) {
+                        var code = args[0].toInt32();
+                        var tid = self._tid();
+                        var parkKillerThread = (
+                            typeof antiDetect !== 'undefined' &&
+                            antiDetect.enabled &&
+                            tid !== Process.id &&
+                            (code === 1 || code === 6 || code === 9 || code === 127)
+                        );
+                        self.record('exit', {
+                            api: name,
+                            status: code,
+                            disposition: parkKillerThread ? 'terminated_watchdog_thread' : 'observed',
+                            caller: self._formatAddr(this.returnAddress),
+                            backtrace: self._shortBacktrace(this.context)
+                        });
+                        if (parkKillerThread && pthreadExitFn) {
+                            pthreadExitFn(ptr(0));
+                        }
+                    }
+                });
+            } catch (e) {}
+        });
+
+        var seccompPtr = Module.findExportByName('libc.so', 'seccomp');
+        if (seccompPtr) {
+            try {
+                Interceptor.attach(seccompPtr, {
+                    onEnter: function (args) {
+                        var op = args[0].toInt32();
+                        var flags = args[1].toInt32();
+                        var nonSystem = !self._isSystemAddr(this.returnAddress);
+                        this._suppressSeccomp = (
+                            typeof antiDetect !== 'undefined' &&
+                            antiDetect.enabled &&
+                            op === 1 &&
+                            nonSystem
+                        );
+                        if (this._suppressSeccomp) {
+                            args[0] = ptr(0x7fffffff);
+                        }
+                        self.record('seccomp', {
+                            api: 'seccomp',
+                            op: op,
+                            flags: flags,
+                            disposition: this._suppressSeccomp ? 'blocked_non_system_filter' : 'observed',
+                            caller: self._formatAddr(this.returnAddress)
+                        });
+                    },
+                    onLeave: function (retval) {
+                        if (this._suppressSeccomp) {
+                            retval.replace(0);
+                            this._suppressSeccomp = false;
+                        }
+                    }
+                });
+            } catch (e) {}
+        }
+    },
+
     install: function () {
         if (this.installed) return;
         this.installed = true;
         this.hookSignalSenders();
         this.hookSigaction();
         this.hookThreadCreation();
+        this.hookExitAndSeccomp();
     }
 };
 """
@@ -268,13 +356,40 @@ var antiDetect = {
     enabled: true,
     _mapsOpenFds: {},
     _statusFds: {},
+    _procFds: {},
+    _procHooksInstalled: false,
+    _safeThreadNamePtr: null,
+    _nonexistentPathPtr: null,
+
+    _fridaTokens: [
+        'frida',
+        'gadget',
+        'linjector',
+        'gum-js-loop',
+        'pool-frida',
+        'pool-spawner',
+        'gmain',
+        'gdbus',
+        'hluda',
+        're.frida.server'
+    ],
+
+    _containsFridaToken: function (lowerText) {
+        if (!lowerText) return false;
+        for (var i = 0; i < this._fridaTokens.length; i++) {
+            if (lowerText.indexOf(this._fridaTokens[i]) !== -1) return true;
+        }
+        return false;
+    },
 
     _isMapsPath: function (path) {
         if (!path) return false;
         return path.indexOf('/proc/self/maps') !== -1 ||
                path.indexOf('/proc/self/smaps') !== -1 ||
                path.indexOf('/proc/self/map_files') !== -1 ||
-               (path.indexOf('/proc/') === 0 && path.indexOf('/maps') !== -1);
+               path.indexOf('/proc/self/mounts') !== -1 ||
+               (path.indexOf('/proc/') === 0 &&
+                (path.indexOf('/maps') !== -1 || path.indexOf('/smaps') !== -1));
     },
 
     _isStatusPath: function (path) {
@@ -283,72 +398,332 @@ var antiDetect = {
                (path.indexOf('/proc/') === 0 && path.indexOf('/status') !== -1);
     },
 
-    hideFromMaps: function () {
+    _isCommPath: function (path) {
+        if (!path) return false;
+        return path.indexOf('/proc/self/comm') !== -1 ||
+               (path.indexOf('/proc/') === 0 && path.indexOf('/comm') !== -1);
+    },
+
+    _isExternalFridaPath: function (path) {
+        if (!path) return false;
+        var lower = path.toLowerCase();
+        return lower.indexOf('frida-server') !== -1 ||
+               lower.indexOf('re.frida.server') !== -1 ||
+               lower.indexOf('hluda-server') !== -1 ||
+               lower.indexOf('frida-gadget') !== -1 ||
+               lower.indexOf('frida-agent') !== -1 ||
+               lower.indexOf('/linjector') !== -1;
+    },
+
+    _encodeUtf8: function (str, maxBytes) {
+        var out = [];
+        for (var i = 0; i < str.length; i++) {
+            var code = str.charCodeAt(i);
+            if (code < 0x80) {
+                if (out.length + 1 > maxBytes) break;
+                out.push(code);
+            } else if (code < 0x800) {
+                if (out.length + 2 > maxBytes) break;
+                out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+            } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+                var low = str.charCodeAt(i + 1);
+                if (low >= 0xdc00 && low <= 0xdfff) {
+                    var cp = ((code - 0xd800) << 10) + (low - 0xdc00) + 0x10000;
+                    if (out.length + 4 > maxBytes) break;
+                    out.push(
+                        0xf0 | (cp >> 18),
+                        0x80 | ((cp >> 12) & 0x3f),
+                        0x80 | ((cp >> 6) & 0x3f),
+                        0x80 | (cp & 0x3f)
+                    );
+                    i++;
+                }
+            } else {
+                if (out.length + 3 > maxBytes) break;
+                out.push(
+                    0xe0 | (code >> 12),
+                    0x80 | ((code >> 6) & 0x3f),
+                    0x80 | (code & 0x3f)
+                );
+            }
+        }
+        return out;
+    },
+
+    _writeSafeBytes: function (bufPtr, maxBytes, text) {
+        if (!bufPtr || maxBytes <= 0) return 0;
+        var bytes = this._encodeUtf8(text, maxBytes);
+        if (bytes.length === 0) return 0;
+        if (typeof bufPtr.writeByteArray === 'function') {
+            bufPtr.writeByteArray(bytes);
+            return bytes.length;
+        }
+        // Fallback for mock pointer objects lacking writeByteArray: only safe when
+        // trailing NUL fits inside maxBytes.
+        if (typeof bufPtr.writeUtf8String === 'function' && bytes.length < maxBytes) {
+            bufPtr.writeUtf8String(text.slice(0, bytes.length));
+            return bytes.length;
+        }
+        return 0;
+    },
+
+    _getNonexistentPathPtr: function () {
+        if (this._nonexistentPathPtr) return this._nonexistentPathPtr;
+        try {
+            if (typeof Memory !== 'undefined' && typeof Memory.allocUtf8String === 'function') {
+                this._nonexistentPathPtr = Memory.allocUtf8String('/dev/__unpack_missing__');
+            }
+        } catch (e) {}
+        return this._nonexistentPathPtr;
+    },
+
+    _getSafeThreadNamePtr: function () {
+        if (this._safeThreadNamePtr) return this._safeThreadNamePtr;
+        try {
+            if (typeof Memory !== 'undefined' && typeof Memory.allocUtf8String === 'function') {
+                this._safeThreadNamePtr = Memory.allocUtf8String('Binder:main');
+            }
+        } catch (e) {}
+        return this._safeThreadNamePtr;
+    },
+
+    _installProcFilesystemHooks: function () {
+        if (this._procHooksInstalled) return;
+        this._procHooksInstalled = true;
+
         var self = this;
-        var openPtr = Module.findExportByName('libc.so', 'open');
-        var open64Ptr = Module.findExportByName('libc.so', 'open64');
-        var openatPtr = Module.findExportByName('libc.so', 'openat');
         var readPtr = Module.findExportByName('libc.so', 'read');
+        var closePtr = Module.findExportByName('libc.so', 'close');
         if (!readPtr) return;
 
-        var hookOpen = function (fnPtr, pathArgIdx) {
+        var classifyPath = function (path) {
+            if (self._isMapsPath(path)) return 'maps';
+            if (self._isStatusPath(path)) return 'status';
+            if (self._isCommPath(path)) return 'comm';
+            return null;
+        };
+
+        var hookOpenVariant = function (name, pathArgIdx) {
+            var fnPtr = Module.findExportByName('libc.so', name);
+            if (!fnPtr) return;
+            try {
+                Interceptor.attach(fnPtr, {
+                    onEnter: function (args) {
+                        this._procKind = null;
+                        try {
+                            if (!args[pathArgIdx] || args[pathArgIdx].isNull()) return;
+                            var path = args[pathArgIdx].readUtf8String();
+                            if (!path) return;
+                            if (self._isExternalFridaPath(path)) {
+                                var missingPtr = self._getNonexistentPathPtr();
+                                if (missingPtr) args[pathArgIdx] = missingPtr;
+                                return;
+                            }
+                            this._procKind = classifyPath(path);
+                        } catch (e) {}
+                    },
+                    onLeave: function (retval) {
+                        if (!this._procKind) return;
+                        var fd = retval.toInt32();
+                        if (fd >= 0) {
+                            self._procFds[fd] = this._procKind;
+                            if (this._procKind === 'maps') self._mapsOpenFds[fd] = true;
+                            if (this._procKind === 'status') self._statusFds[fd] = true;
+                        }
+                        this._procKind = null;
+                    }
+                });
+            } catch (e) {}
+        };
+
+        hookOpenVariant('open', 0);
+        hookOpenVariant('open64', 0);
+        hookOpenVariant('openat', 1);
+        hookOpenVariant('openat64', 1);
+        hookOpenVariant('__openat', 1);
+
+        var hookAccessVariant = function (name, pathArgIdx) {
+            var fnPtr = Module.findExportByName('libc.so', name);
             if (!fnPtr) return;
             try {
                 Interceptor.attach(fnPtr, {
                     onEnter: function (args) {
                         try {
+                            if (!args[pathArgIdx] || args[pathArgIdx].isNull()) return;
                             var path = args[pathArgIdx].readUtf8String();
-                            if (self._isMapsPath(path)) {
-                                this._isMaps = true;
+                            if (self._isExternalFridaPath(path)) {
+                                var missingPtr = self._getNonexistentPathPtr();
+                                if (missingPtr) args[pathArgIdx] = missingPtr;
                             }
                         } catch (e) {}
-                    },
-                    onLeave: function (retval) {
-                        if (this._isMaps) {
-                            this._isMaps = false;
-                            var fd = retval.toInt32();
-                            if (fd >= 0) self._mapsOpenFds[fd] = true;
-                        }
                     }
                 });
             } catch (e) {}
         };
-        hookOpen(openPtr, 0);
-        hookOpen(open64Ptr, 0);
-        hookOpen(openatPtr, 1);
 
-        Interceptor.attach(readPtr, {
-            onEnter: function (args) {
-                this._fd = args[0].toInt32();
-                this._buf = args[1];
-            },
-            onLeave: function (retval) {
-                if (!self._mapsOpenFds[this._fd]) return;
-                var n = retval.toInt32();
-                if (n <= 0) return;
-                try {
-                    var content = this._buf.readUtf8String(n);
-                    if (!content) return;
-                    var lowerContent = content.toLowerCase();
-                    if (lowerContent.indexOf('frida') !== -1 ||
-                        lowerContent.indexOf('gadget') !== -1 ||
-                        lowerContent.indexOf('linjector') !== -1) {
-                        var filtered = content.split('\n').filter(function (line) {
-                            var lower = line.toLowerCase();
-                            return lower.indexOf('frida') === -1 &&
-                                   lower.indexOf('gadget') === -1 &&
-                                   lower.indexOf('linjector') === -1;
-                        }).join('\n');
-                        this._buf.writeUtf8String(filtered);
-                        retval.replace(filtered.length);
+        hookAccessVariant('access', 0);
+        hookAccessVariant('faccessat', 1);
+        hookAccessVariant('stat', 0);
+        hookAccessVariant('lstat', 0);
+        hookAccessVariant('fstatat', 1);
+        hookAccessVariant('newfstatat', 1);
+
+        if (closePtr) {
+            try {
+                Interceptor.attach(closePtr, {
+                    onEnter: function (args) {
+                        var fd = args[0].toInt32();
+                        if (fd >= 0) {
+                            delete self._procFds[fd];
+                            delete self._mapsOpenFds[fd];
+                            delete self._statusFds[fd];
+                        }
                     }
-                } catch (e) {}
-            }
-        });
+                });
+            } catch (e) {}
+        }
+
+        try {
+            Interceptor.attach(readPtr, {
+                onEnter: function (args) {
+                    this._fd = args[0].toInt32();
+                    this._buf = args[1];
+                },
+                onLeave: function (retval) {
+                    var kind = self._procFds[this._fd];
+                    if (!kind) return;
+                    var n = retval.toInt32();
+                    if (n <= 0) return;
+                    try {
+                        var content = this._buf.readUtf8String(n);
+                        if (!content) return;
+
+                        if (kind === 'maps') {
+                            var lowerMaps = content.toLowerCase();
+                            if (self._containsFridaToken(lowerMaps)) {
+                                var filtered = content.split('\n').filter(function (line) {
+                                    return !self._containsFridaToken(line.toLowerCase());
+                                }).join('\n');
+                                // Avoid returning 0 bytes on a non-EOF chunk, which libc
+                                // stream readers interpret as premature EOF.
+                                if (filtered.length === 0) {
+                                    filtered = '\n';
+                                }
+                                var writtenMaps = self._writeSafeBytes(this._buf, n, filtered);
+                                if (writtenMaps > 0) retval.replace(writtenMaps);
+                            }
+                        } else if (kind === 'status') {
+                            var updated = content;
+                            var changed = false;
+                            if (updated.indexOf('TracerPid') !== -1) {
+                                updated = updated.replace(/TracerPid:\s*\d+/, 'TracerPid:\t0');
+                                changed = true;
+                            }
+                            if (self._containsFridaToken(updated.toLowerCase())) {
+                                updated = updated.replace(
+                                    /^Name:\s*(?:gmain|gdbus|gum-js-loop|pool-frida|pool-spawner|linjector|frida[^\r\n]*|gadget[^\r\n]*|hluda[^\r\n]*)/im,
+                                    'Name:\tBinder:exec'
+                                );
+                                changed = true;
+                            }
+                            if (changed) {
+                                var writtenStatus = self._writeSafeBytes(this._buf, n, updated);
+                                if (writtenStatus > 0) retval.replace(writtenStatus);
+                            }
+                        } else if (kind === 'comm') {
+                            if (self._containsFridaToken(content.toLowerCase())) {
+                                var replacement = n >= 12 ? 'Binder:exec\n' : 'Binder\n';
+                                var writtenComm = self._writeSafeBytes(this._buf, n, replacement);
+                                if (writtenComm > 0) retval.replace(writtenComm);
+                            }
+                        }
+                    } catch (e) {}
+                }
+            });
+        } catch (e) {}
+    },
+
+    hideFromMaps: function () {
+        this._installProcFilesystemHooks();
+    },
+
+    hideTracerPid: function () {
+        this._installProcFilesystemHooks();
+    },
+
+    hideReadlink: function () {
+        var self = this;
+        var attachReadlink = function (name, bufIdx, sizeIdx) {
+            var fnPtr = Module.findExportByName('libc.so', name);
+            if (!fnPtr) return;
+            try {
+                Interceptor.attach(fnPtr, {
+                    onEnter: function (args) {
+                        this._rlBuf = args[bufIdx];
+                        this._rlCap = args[sizeIdx].toInt32();
+                    },
+                    onLeave: function (retval) {
+                        var n = retval.toInt32();
+                        if (n <= 0 || !this._rlBuf || this._rlCap <= 0) return;
+                        try {
+                            var target = this._rlBuf.readUtf8String(n);
+                            if (target && self._containsFridaToken(target.toLowerCase())) {
+                                var cap = Math.min(this._rlCap, n > 9 ? n : this._rlCap);
+                                var written = self._writeSafeBytes(this._rlBuf, cap, '/dev/null');
+                                if (written > 0) retval.replace(written);
+                            }
+                        } catch (e) {}
+                    }
+                });
+            } catch (e) {}
+        };
+        attachReadlink('readlink', 1, 2);
+        attachReadlink('readlinkat', 2, 3);
+    },
+
+    hideStringScans: function () {
+        // Surgical match-only strstr hook: performs zero work when strstr returns
+        // NULL (>99.99% of calls), avoiding hot-loop libc strcmp slowdowns/crashes
+        // while still neutralizing in-memory Frida needle scans.
+        var strstrPtr = Module.findExportByName('libc.so', 'strstr');
+        if (!strstrPtr) return;
+        var suspiciousNeedles = [
+            'frida',
+            'gum-js-loop',
+            'linjector',
+            'pool-frida',
+            're.frida.server',
+            'libfrida',
+            'frida:rpc',
+            'hluda'
+        ];
+        try {
+            Interceptor.attach(strstrPtr, {
+                onEnter: function (args) {
+                    this._needlePtr = args[1];
+                },
+                onLeave: function (retval) {
+                    if (!retval || retval.isNull() || !this._needlePtr || this._needlePtr.isNull()) {
+                        return;
+                    }
+                    try {
+                        var needle = this._needlePtr.readUtf8String(48);
+                        if (!needle) return;
+                        var lower = needle.toLowerCase();
+                        for (var i = 0; i < suspiciousNeedles.length; i++) {
+                            if (lower.indexOf(suspiciousNeedles[i]) !== -1) {
+                                retval.replace(ptr(0));
+                                return;
+                            }
+                        }
+                    } catch (e) {}
+                }
+            });
+        } catch (e) {}
     },
 
     blockWatchdogSignals: function () {
-        // Ensure signal/sigaction/thread_create hooks are active
+        // Ensure signal/sigaction/thread_create/exit hooks are active
         unpackDiagnostics.install();
 
         // Neutralize exported abort() fallback after blocked SIGABRT/SIGKILL
@@ -373,23 +748,75 @@ var antiDetect = {
             } catch (e) {}
         }
 
-        // Skip AArch64 BRK self-trap instructions used when signal self-kills fail
+        // Skip AArch64 BRK, ARM32/Thumb BKPT, and x86/x64 INT3/UD2 self-traps
+        // used by packers when signal self-kills are suppressed by seccomp.
         try {
             Process.setExceptionHandler(function (details) {
-                if (Process.arch === 'arm64' && details && details.address && details.context) {
+                if (details && details.address && details.context) {
                     try {
-                        var insn = details.address.readU32();
-                        // AArch64 `BRK #imm16`: 1101_0100_001x_xxxx_xxxx_xxxx_xxx0_0000
-                        // Note: `>>> 0` converts JS signed 32-bit bitwise result to uint32!
-                        if (((insn & 0xffe0001f) >>> 0) === 0xd4200000) {
-                            unpackDiagnostics.record('exception', {
-                                type: details.type,
-                                insn: '0x' + (insn >>> 0).toString(16),
-                                address: unpackDiagnostics._formatAddr(details.address),
-                                disposition: 'skipped_arm64_brk'
-                            });
-                            details.context.pc = details.context.pc.add(4);
-                            return true;
+                        if (Process.arch === 'arm64') {
+                            var insn64 = details.address.readU32();
+                            // AArch64 `BRK #imm16`: 1101_0100_001x_xxxx_xxxx_xxxx_xxx0_0000
+                            if (((insn64 & 0xffe0001f) >>> 0) === 0xd4200000) {
+                                unpackDiagnostics.record('exception', {
+                                    type: details.type,
+                                    insn: '0x' + (insn64 >>> 0).toString(16),
+                                    address: unpackDiagnostics._formatAddr(details.address),
+                                    disposition: 'skipped_arm64_brk'
+                                });
+                                details.context.pc = details.context.pc.add(4);
+                                return true;
+                            }
+                        } else if (Process.arch === 'arm') {
+                            var pcVal = details.context.pc;
+                            var insn16 = typeof details.address.readU16 === 'function'
+                                ? details.address.readU16()
+                                : (details.address.readU32() & 0xffff);
+                            if ((insn16 & 0xff00) === 0xbe00) {
+                                unpackDiagnostics.record('exception', {
+                                    type: details.type,
+                                    insn: '0x' + insn16.toString(16),
+                                    address: unpackDiagnostics._formatAddr(details.address),
+                                    disposition: 'skipped_thumb_bkpt'
+                                });
+                                details.context.pc = pcVal.add(2);
+                                return true;
+                            }
+                            var insn32 = details.address.readU32();
+                            if (((insn32 & 0xfff000f0) >>> 0) === 0xe1200070) {
+                                unpackDiagnostics.record('exception', {
+                                    type: details.type,
+                                    insn: '0x' + (insn32 >>> 0).toString(16),
+                                    address: unpackDiagnostics._formatAddr(details.address),
+                                    disposition: 'skipped_arm_bkpt'
+                                });
+                                details.context.pc = pcVal.add(4);
+                                return true;
+                            }
+                        } else if (Process.arch === 'x64' || Process.arch === 'ia32') {
+                            var word = details.address.readU32();
+                            var b0 = word & 0xff;
+                            var b1 = (word >>> 8) & 0xff;
+                            if (b0 === 0xcc) {
+                                unpackDiagnostics.record('exception', {
+                                    type: details.type,
+                                    insn: '0xcc',
+                                    address: unpackDiagnostics._formatAddr(details.address),
+                                    disposition: 'skipped_x86_int3'
+                                });
+                                details.context.pc = details.context.pc.add(1);
+                                return true;
+                            }
+                            if (b0 === 0x0f && b1 === 0x0b) {
+                                unpackDiagnostics.record('exception', {
+                                    type: details.type,
+                                    insn: '0x0f0b',
+                                    address: unpackDiagnostics._formatAddr(details.address),
+                                    disposition: 'skipped_x86_ud2'
+                                });
+                                details.context.pc = details.context.pc.add(2);
+                                return true;
+                            }
                         }
                     } catch (e) {}
                 }
@@ -404,104 +831,110 @@ var antiDetect = {
     },
 
     renameFridaThread: function () {
+        var self = this;
         var prctlPtr = Module.findExportByName('libc.so', 'prctl');
-        if (!prctlPtr) return;
-        Interceptor.attach(prctlPtr, {
-            onEnter: function (args) {
-                if (args[0].toInt32() === 15) { // PR_SET_NAME
-                    try {
-                        var name = args[1].readUtf8String();
-                        if (name && (name.indexOf('gmain') !== -1 ||
-                                     name.indexOf('gdbus') !== -1 ||
-                                     name.indexOf('frida') !== -1 ||
-                                     name.indexOf('gadget') !== -1 ||
-                                     name.indexOf('linjector') !== -1 ||
-                                     name.indexOf('pool-frida') !== -1)) {
-                            args[1].writeUtf8String('Binder:main');
+        if (prctlPtr) {
+            try {
+                Interceptor.attach(prctlPtr, {
+                    onEnter: function (args) {
+                        var opt = args[0].toInt32();
+                        if (opt === 15) { // PR_SET_NAME
+                            try {
+                                var name = args[1].readUtf8String();
+                                if (name && self._containsFridaToken(name.toLowerCase())) {
+                                    // Replace pointer instead of mutating read-only .rodata literals
+                                    var safePtr = self._getSafeThreadNamePtr();
+                                    if (safePtr) {
+                                        args[1] = safePtr;
+                                    }
+                                }
+                            } catch (e) {}
+                        } else if (opt === 4 && args[1].toInt32() === 0) {
+                            // PR_SET_DUMPABLE(0): keep process dumpable so /proc/pid/mem stays readable
+                            args[1] = ptr(1);
+                            unpackDiagnostics.record('prctl', {
+                                option: 'PR_SET_DUMPABLE',
+                                disposition: 'kept_dumpable',
+                                caller: unpackDiagnostics._formatAddr(this.returnAddress)
+                            });
+                        } else if (opt === 22 && !unpackDiagnostics._isSystemAddr(this.returnAddress)) {
+                            // PR_SET_SECCOMP from non-system packer library: block killer seccomp install
+                            this._blockPrctlSeccomp = true;
+                            args[0] = ptr(0);
+                            unpackDiagnostics.record('prctl', {
+                                option: 'PR_SET_SECCOMP',
+                                disposition: 'blocked_non_system_seccomp',
+                                caller: unpackDiagnostics._formatAddr(this.returnAddress)
+                            });
                         }
-                    } catch (e) {}
-                }
-            }
-        });
+                    },
+                    onLeave: function (retval) {
+                        if (this._blockPrctlSeccomp) {
+                            retval.replace(0);
+                            this._blockPrctlSeccomp = false;
+                        }
+                    }
+                });
+            } catch (e) {}
+        }
+
+        var setnamePtr = Module.findExportByName('libc.so', 'pthread_setname_np');
+        if (setnamePtr) {
+            try {
+                Interceptor.attach(setnamePtr, {
+                    onEnter: function (args) {
+                        try {
+                            var name = args[1].readUtf8String();
+                            if (name && self._containsFridaToken(name.toLowerCase())) {
+                                var safePtr = self._getSafeThreadNamePtr();
+                                if (safePtr) args[1] = safePtr;
+                            }
+                        } catch (e) {}
+                    }
+                });
+            } catch (e) {}
+        }
     },
 
     hideDefaultPort: function () {
         var connectPtr = Module.findExportByName('libc.so', 'connect');
         if (!connectPtr) return;
-        Interceptor.attach(connectPtr, {
-            onEnter: function (args) {
-                try {
-                    var family = args[1].readU16();
-                    if (family === 2) { // AF_INET
-                        var port = (args[1].add(2).readU8() << 8) | args[1].add(3).readU8();
-                        if (port === 27042 || port === 27043) {
-                            args[1].add(2).writeU8(0);
-                            args[1].add(3).writeU8(0);
+        try {
+            Interceptor.attach(connectPtr, {
+                onEnter: function (args) {
+                    try {
+                        var family = args[1].readU16();
+                        if (family === 2 || family === 10) { // AF_INET or AF_INET6
+                            var port = (args[1].add(2).readU8() << 8) | args[1].add(3).readU8();
+                            if (port === 27042 || port === 27043) {
+                                args[1].add(2).writeU8(0);
+                                args[1].add(3).writeU8(0);
+                            }
                         }
-                    }
-                } catch (e) {}
-            }
-        });
+                    } catch (e) {}
+                }
+            });
+        } catch (e) {}
     },
 
-    hideTracerPid: function () {
-        var self = this;
-        var openPtr = Module.findExportByName('libc.so', 'open');
-        var openatPtr = Module.findExportByName('libc.so', 'openat');
-        var readPtr = Module.findExportByName('libc.so', 'read');
-        if (!readPtr) return;
-
-        var hookStatusOpen = function (fnPtr, pathArgIdx) {
-            if (!fnPtr) return;
+    neutralizeTimingChecks: function () {
+        // Spoof ptrace(PTRACE_TRACEME=0) anti-debug self-checks so packers do not
+        // abort when ptrace fails with EPERM under active instrumentation.
+        var ptracePtr = Module.findExportByName('libc.so', 'ptrace');
+        if (ptracePtr) {
             try {
-                Interceptor.attach(fnPtr, {
+                Interceptor.attach(ptracePtr, {
                     onEnter: function (args) {
-                        try {
-                            var path = args[pathArgIdx].readUtf8String();
-                            if (self._isStatusPath(path)) {
-                                this._isStatus = true;
-                            }
-                        } catch (e) {}
+                        this._isTraceMe = (args[0].toInt32() === 0);
                     },
                     onLeave: function (retval) {
-                        if (this._isStatus) {
-                            this._isStatus = false;
-                            var fd = retval.toInt32();
-                            if (fd >= 0) self._statusFds[fd] = true;
+                        if (this._isTraceMe && retval.toInt32() < 0) {
+                            retval.replace(0);
                         }
                     }
                 });
             } catch (e) {}
-        };
-        hookStatusOpen(openPtr, 0);
-        hookStatusOpen(openatPtr, 1);
-
-        Interceptor.attach(readPtr, {
-            onEnter: function (args) {
-                this._statusFd = args[0].toInt32();
-                this._statusBuf = args[1];
-            },
-            onLeave: function (retval) {
-                if (!self._statusFds[this._statusFd]) return;
-                var n = retval.toInt32();
-                if (n <= 0) return;
-                try {
-                    var content = this._statusBuf.readUtf8String(n);
-                    if (content && content.indexOf('TracerPid') !== -1) {
-                        var fixed = content.replace(/TracerPid:\s*\d+/, 'TracerPid:\t0');
-                        this._statusBuf.writeUtf8String(fixed);
-                    }
-                } catch (e) {}
-            }
-        });
-    },
-
-    neutralizeTimingChecks: function () {
-        var gettimeofdayPtr = Module.findExportByName('libc.so', 'gettimeofday');
-        if (!gettimeofdayPtr) return;
-        Interceptor.attach(gettimeofdayPtr, {
-            onLeave: function () {}
-        });
+        }
     },
 
     apply: function () {
@@ -510,6 +943,8 @@ var antiDetect = {
         this.hideFromMaps();
         this.hideDefaultPort();
         this.hideTracerPid();
+        this.hideReadlink();
+        this.hideStringScans();
         this.blockWatchdogSignals();
         this.renameFridaThread();
         this.neutralizeTimingChecks();

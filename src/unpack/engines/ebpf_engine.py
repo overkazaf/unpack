@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import re
 import shlex
 import subprocess
@@ -9,9 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from unpack.engines.base import BaseEngine, DumpResult, EngineType
+from unpack.engines.memory_engine import restore_erased_dex_magic
 from unpack.logging_config import get_logger
 from unpack.utils.adb import adb_cmd, adb_shell, check_root, get_device_serial, validate_pid
-from unpack.utils.apk import validate_package_name
+from unpack.utils.apk import validate_component_name, validate_package_name
 
 log = get_logger(__name__)
 
@@ -27,8 +30,8 @@ _LIBART_PATHS = [
     "/system/lib/libart.so",
 ]
 
-# On Android 10+ (APEX ART), DexFile & DexFileLoader live in libdexfile.so
-# while libart.so only contains undefined (UND, offset=0) imports for them.
+# On Android 10+ (APEX ART), DexFile & ArtDexFileLoader/DexFileLoader live in
+# libdexfile.so while libart.so only contains undefined (UND, offset=0) imports.
 _LIBDEXFILE_PATHS = [
     "/apex/com.android.art/lib64/libdexfile.so",
     "/apex/com.android.art/lib/libdexfile.so",
@@ -40,17 +43,25 @@ _LIBDEXFILE_PATHS = [
 
 _SYMBOL_PATTERNS: dict[str, list[re.Pattern]] = {
     "dexfile_open": [
-        re.compile(r"(_ZN3art\d*DexFileLoader\d*Open\w*)"),
-        re.compile(r"(_ZN3art\d*DexFileLoader\d*OpenDexFile\w*)"),
+        re.compile(r"(_ZN3art\d*(?:Art)?DexFileLoader10OpenCommon\w*)"),
+        re.compile(r"(_ZN3art\d*(?:Art)?DexFileLoader\d*Open(?:DexFile|Memory)?E\w*)"),
+        re.compile(r"(_ZN3art\d*(?:Art)?DexFileLoader\d*Open\w*)"),
+        re.compile(r"(_ZN3art7DexFile10Open(?:Common|Memory)\w*)"),
         re.compile(r"(_ZN3art\d*OatFileAssistant\d*Open\w*)"),
     ],
     "dexfile_ctor": [
         re.compile(r"(_ZN3art7DexFileC[12]E\w*)"),
         re.compile(r"(_ZN3art7DexFileC[12]\w*)"),
+        re.compile(r"(_ZN3art15StandardDexFileC[12]E?\w*)"),
+        re.compile(r"(_ZN3art14CompactDexFileC[12]E?\w*)"),
     ],
     "define_class": [
         re.compile(r"(_ZN3art11ClassLinker11DefineClassE\w*)"),
         re.compile(r"(_ZN3art11ClassLinker11DefineClass\w*)"),
+    ],
+    "load_method": [
+        re.compile(r"(_ZN3art11ClassLinker10LoadMethodE\w*)"),
+        re.compile(r"(_ZN3art11ClassLinker10LoadMethod\w*)"),
     ],
     "register_dexfile": [
         re.compile(r"(_ZN3art11ClassLinker15RegisterDexFileE\w*)"),
@@ -88,6 +99,17 @@ END {{
 _UPROBE_DEXFILE_OPEN = r"""
 uprobe:{libart}:{probe_target} {{
     printf("EBPF_UNPACK: dexfile_open pid=%d comm=%s\n", pid, comm);
+    // OpenCommon on AArch64: x1=base, x2=size (member) or x0=base, x1=size (static)
+    $b1 = reg("x1");
+    $s1 = reg("x2");
+    if ($s1 >= 112 && $s1 < 104857600) {{
+        $m1 = *(uint32 *)$b1;
+        $h1 = *(uint32 *)($b1 + 36);
+        $e1 = *(uint32 *)($b1 + 40);
+        if ($m1 == 0x0a786564 || $m1 == 0x78656463 || ($h1 == 0x70 && $e1 == 0x12345678)) {{
+            printf("EBPF_DUMP: %d 0x%lx %lu\n", pid, $b1, $s1);
+        }}
+    }}
 }}
 """
 
@@ -97,10 +119,12 @@ uprobe:{libart}:{probe_target} {{
     // AArch64 ABI: x0=this, x1=base, x2=size
     $base = reg("x1");
     $size = reg("x2");
-    if ($size > 112 && $size < 104857600) {{
+    if ($size >= 112 && $size < 104857600) {{
         $magic = *(uint32 *)$base;
-        // 0x0a786564 == "dex\n" in little-endian
-        if ($magic == 0x0a786564) {{
+        $hsize = *(uint32 *)($base + 36);
+        $endian = *(uint32 *)($base + 40);
+        // 0x0a786564 == "dex\n", 0x78656463 == "cdex", or erased-magic DEX header
+        if ($magic == 0x0a786564 || $magic == 0x78656463 || ($hsize == 0x70 && $endian == 0x12345678)) {{
             $idx = @dex_count++;
             printf("EBPF_UNPACK: dex_dump base=0x%lx size=%lu idx=%d pid=%d\n",
                    $base, $size, $idx, pid);
@@ -117,6 +141,12 @@ uprobe:{libart}:{probe_target} {{
 }}
 """
 
+_UPROBE_LOAD_METHOD = r"""
+uprobe:{libart}:{probe_target} {{
+    @method_count++;
+}}
+"""
+
 _UPROBE_REGISTER_DEXFILE = r"""
 uprobe:{libart}:{probe_target} {{
     printf("EBPF_UNPACK: register_dexfile pid=%d comm=%s\n", pid, comm);
@@ -124,20 +154,40 @@ uprobe:{libart}:{probe_target} {{
 """
 
 _DUMP_HELPER_SCRIPT = r"""#!/system/bin/sh
-# Reads DEX from /proc/$1/mem at offset $2 with length $3, writes to $4
+# Block-aligned reader from /proc/$1/mem at offset $2 with length $3 -> $4
 PID=$1
-OFFSET=$2
-LENGTH=$3
+OFFSET=$(( $2 ))
+LENGTH=$(( $3 ))
 OUTFILE=$4
 
-dd if=/proc/$PID/mem bs=1 skip=$((OFFSET)) count=$((LENGTH)) of="$OUTFILE" 2>/dev/null
-if [ $? -eq 0 ] && [ -s "$OUTFILE" ]; then
-    MAGIC=$(xxd -l 4 -p "$OUTFILE" 2>/dev/null)
-    if [ "$MAGIC" = "6465780a" ]; then
+BS=4096
+SKIP_BLOCKS=$(( OFFSET / BS ))
+PAGE_OFF=$(( OFFSET % BS ))
+TOTAL_NEEDED=$(( LENGTH + PAGE_OFF ))
+BLOCKS=$(( (TOTAL_NEEDED + BS - 1) / BS ))
+TMPRAW="${OUTFILE}.raw"
+
+dd if="/proc/$PID/mem" bs=$BS skip=$SKIP_BLOCKS count=$BLOCKS of="$TMPRAW" 2>/dev/null
+if [ $? -ne 0 ] || [ ! -s "$TMPRAW" ]; then
+    dd if="/proc/$PID/mem" bs=1 skip=$OFFSET count=$LENGTH of="$OUTFILE" 2>/dev/null
+else
+    dd if="$TMPRAW" bs=1 skip=$PAGE_OFF count=$LENGTH of="$OUTFILE" 2>/dev/null
+    rm -f "$TMPRAW"
+fi
+
+if [ -s "$OUTFILE" ]; then
+    if command -v xxd >/dev/null 2>&1; then
+        MAGIC=$(xxd -l 4 -p "$OUTFILE" 2>/dev/null | tr -d ' \n')
+        ANCHOR=$(xxd -s 36 -l 8 -p "$OUTFILE" 2>/dev/null | tr -d ' \n')
+    else
+        MAGIC=$(od -An -tx1 -N4 "$OUTFILE" 2>/dev/null | tr -d ' \n')
+        ANCHOR=$(od -An -tx1 -j36 -N8 "$OUTFILE" 2>/dev/null | tr -d ' \n')
+    fi
+    if [ "$MAGIC" = "6465780a" ] || [ "$MAGIC" = "63646578" ] || [ "$ANCHOR" = "7000000078563412" ]; then
         echo "OK: $OUTFILE ($LENGTH bytes)"
     else
         rm -f "$OUTFILE"
-        echo "SKIP: bad magic at $OUTFILE"
+        echo "SKIP: bad header at $OUTFILE"
     fi
 else
     rm -f "$OUTFILE"
@@ -159,7 +209,7 @@ def _push_file(serial: str, local_path: str, device_path: str):
 def _find_library_path(serial: str, candidates: list[str]) -> str | None:
     for path in candidates:
         try:
-            out = adb_shell(serial, f"test -f {path} && echo exists", root=True)
+            out = adb_shell(serial, f"test -f {shlex.quote(path)} && echo exists", root=True)
             if "exists" in out:
                 return path
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -176,11 +226,12 @@ def _find_libdexfile_path(serial: str) -> str | None:
 
 
 def _read_elf_symbols_output(serial: str, lib_path: str) -> str:
+    safe_lib = shlex.quote(lib_path)
     try:
-        return adb_shell(serial, f"readelf -sW {lib_path}", timeout=30, root=True)
+        return adb_shell(serial, f"readelf -sW {safe_lib}", timeout=30, root=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         try:
-            return adb_shell(serial, f"toybox readelf -sW {lib_path}", timeout=30, root=True)
+            return adb_shell(serial, f"toybox readelf -sW {safe_lib}", timeout=30, root=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return ""
 
@@ -199,7 +250,7 @@ def _parse_readelf_symbols(
             continue
         sym_type = parts[3].upper()
         ndx = parts[6].upper()
-        # Skip undefined imports (e.g. DexFileLoader::Open imported into libart.so from libdexfile.so)
+        # Skip undefined imports (e.g. OpenCommon imported into libart.so from libdexfile.so)
         if ndx == "UND" or sym_type != "FUNC":
             continue
         try:
@@ -227,7 +278,7 @@ def _parse_readelf_symbols(
 def _find_libart_symbols(serial: str) -> dict[str, _SymbolInfo]:
     symbols: dict[str, _SymbolInfo] = {}
 
-    # On Android 10+, DexFile::DexFile and DexFileLoader::Open* are defined in libdexfile.so
+    # On Android 10+, DexFile::DexFile and ArtDexFileLoader::Open* live in libdexfile.so
     libdexfile = _find_libdexfile_path(serial)
     if libdexfile:
         dex_out = _read_elf_symbols_output(serial, libdexfile)
@@ -258,39 +309,41 @@ def _has_uprobe_match(out: str) -> bool:
 
 
 def _verify_symbols_probeable(
-    serial: str, libart: str, symbols: dict[str, _SymbolInfo], bpftrace_bin: str,
+    serial: str,
+    libart: str,
+    symbols: dict[str, _SymbolInfo],
+    bpftrace_bin: str,
 ) -> dict[str, _SymbolInfo]:
-    for logical_name, info in symbols.items():
+    safe_bt = shlex.quote(bpftrace_bin)
+    for info in symbols.values():
         target_lib = info.library or libart
         info.probeable = False
         info.probe_target = ""
 
-        try:
+        name_spec = shlex.quote(f"uprobe:{target_lib}:{info.name}")
+        with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
             out = adb_shell(
                 serial,
-                f"{bpftrace_bin} -l 'uprobe:{target_lib}:{info.name}' 2>&1",
+                f"{safe_bt} -l {name_spec} 2>&1",
                 root=True,
                 timeout=10,
             )
             if _has_uprobe_match(out):
                 info.probeable = True
                 info.probe_target = info.name
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            pass
 
         if not info.probeable and info.offset != "0x0":
-            try:
+            off_spec = shlex.quote(f"uprobe:{target_lib}:{info.offset}")
+            with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 out = adb_shell(
                     serial,
-                    f"{bpftrace_bin} -l 'uprobe:{target_lib}:{info.offset}' 2>&1",
+                    f"{safe_bt} -l {off_spec} 2>&1",
                     root=True,
                     timeout=10,
                 )
                 if _has_uprobe_match(out):
                     info.probeable = True
                     info.probe_target = info.offset
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                pass
 
     return symbols
 
@@ -302,37 +355,31 @@ def _check_bpftrace(serial: str) -> bool:
 def _find_bpftrace_path(serial: str) -> str | None:
     for candidate in ["/data/local/tmp/bpftrace", "/system/bin/bpftrace", "/sbin/bpftrace"]:
         try:
-            out = adb_shell(serial, f"test -x {candidate} && echo found", root=True)
+            out = adb_shell(serial, f"test -x {shlex.quote(candidate)} && echo found", root=True)
             if "found" in out:
                 return candidate
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             continue
-    try:
+    with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
         out = adb_shell(serial, "which bpftrace 2>/dev/null", root=True)
         path = out.strip().splitlines()[0] if out.strip() else ""
-        if path and "/" in path:
+        if path and path.startswith("/"):
             return path
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        pass
     return None
 
 
 def _check_kernel_ebpf(serial: str) -> bool:
-    try:
+    with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
         out = adb_shell(serial, "uname -r", root=False)
         match = re.match(r"(\d+)\.(\d+)", out)
         if match:
             major, minor = int(match.group(1)), int(match.group(2))
-            if (major, minor) >= (5, 4):
+            if (major, minor) >= (4, 19):
                 return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        pass
 
-    try:
+    with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
         out = adb_shell(serial, "zcat /proc/config.gz 2>/dev/null | grep CONFIG_BPF=", root=True)
         return "CONFIG_BPF=y" in out
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        pass
 
     return False
 
@@ -346,7 +393,8 @@ def _get_probe_target(info: _SymbolInfo) -> str:
 
 
 def _generate_bpftrace_script(
-    libart: str, symbols: dict[str, _SymbolInfo],
+    libart: str,
+    symbols: dict[str, _SymbolInfo],
 ) -> str:
     probes = []
 
@@ -363,6 +411,7 @@ def _generate_bpftrace_script(
     _emit_probe("dexfile_open", _UPROBE_DEXFILE_OPEN)
     _emit_probe("dexfile_ctor", _UPROBE_DEXFILE_CTOR)
     _emit_probe("define_class", _UPROBE_DEFINE_CLASS)
+    _emit_probe("load_method", _UPROBE_LOAD_METHOD)
     _emit_probe("register_dexfile", _UPROBE_REGISTER_DEXFILE)
 
     return _BPFTRACE_TEMPLATE.format(
@@ -395,7 +444,7 @@ class EbpfEngine(BaseEngine):
 
         if not _check_kernel_ebpf(serial):
             self._unavailable_reason = (
-                "kernel does not support eBPF -- requires kernel >= 5.4 "
+                "kernel does not support eBPF -- requires kernel >= 4.19 "
                 "with CONFIG_BPF=y"
             )
             return False
@@ -470,7 +519,8 @@ class EbpfEngine(BaseEngine):
         symbols = _verify_symbols_probeable(serial, libart, symbols, bpftrace_bin)
 
         usable = [
-            k for k in ("dexfile_ctor", "dexfile_open", "register_dexfile")
+            k
+            for k in ("dexfile_ctor", "dexfile_open", "register_dexfile")
             if k in symbols and symbols[k].probeable
         ]
         if not usable:
@@ -486,10 +536,13 @@ class EbpfEngine(BaseEngine):
             return result
 
         script_content = _generate_bpftrace_script(libart, symbols)
+        safe_dump_dir = shlex.quote(DEVICE_DUMP_DIR)
+        safe_script_path = shlex.quote(DEVICE_SCRIPT_PATH)
+        safe_bt_bin = shlex.quote(bpftrace_bin)
 
         adb_shell(
             serial,
-            f"mkdir -p {shlex.quote(DEVICE_DUMP_DIR)} && chmod 700 {shlex.quote(DEVICE_DUMP_DIR)}",
+            f"mkdir -p {safe_dump_dir} && chmod 700 {safe_dump_dir}",
             root=True,
         )
 
@@ -502,9 +555,10 @@ class EbpfEngine(BaseEngine):
         finally:
             Path(local_script).unlink(missing_ok=True)
 
-        adb_shell(serial, f"chmod 755 {DEVICE_SCRIPT_PATH}", root=True)
+        adb_shell(serial, f"chmod 755 {safe_script_path}", root=True)
 
         device_helper = f"{DEVICE_DUMP_DIR}/dump_helper.sh"
+        safe_helper = shlex.quote(device_helper)
         with tempfile.NamedTemporaryFile(mode="w", suffix=".sh", delete=False) as f:
             f.write(_DUMP_HELPER_SCRIPT)
             local_helper = f.name
@@ -512,11 +566,12 @@ class EbpfEngine(BaseEngine):
             _push_file(serial, local_helper, device_helper)
         finally:
             Path(local_helper).unlink(missing_ok=True)
-        adb_shell(serial, f"chmod 755 {device_helper}", root=True)
+        adb_shell(serial, f"chmod 755 {safe_helper}", root=True)
 
+        log_device_path = shlex.quote(f"{DEVICE_DUMP_DIR}/bpftrace.log")
         bpftrace_cmd = (
-            f"nohup {bpftrace_bin} {DEVICE_SCRIPT_PATH} "
-            f"> {DEVICE_DUMP_DIR}/bpftrace.log 2>&1 &"
+            f"nohup {safe_bt_bin} {safe_script_path} "
+            f"> {log_device_path} 2>&1 &"
         )
         adb_shell(serial, bpftrace_cmd, root=True)
 
@@ -524,65 +579,73 @@ class EbpfEngine(BaseEngine):
         attached = False
         for _ in range(8):
             time.sleep(1)
-            try:
-                log = adb_shell(
+            with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                bt_log = adb_shell(
                     serial,
-                    f"cat {DEVICE_DUMP_DIR}/bpftrace.log 2>/dev/null || true",
-                    root=True, timeout=5,
+                    f"cat {log_device_path} 2>/dev/null || true",
+                    root=True,
+                    timeout=5,
                 )
-                if "Attaching" in log or "EBPF_UNPACK: started" in log:
+                if "Attaching" in bt_log or "EBPF_UNPACK: started" in bt_log:
                     attached = True
                     break
-                if "ERROR" in log:
-                    result.error = f"bpftrace failed: {log.strip()[:500]}"
+                if "ERROR" in bt_log:
+                    result.error = f"bpftrace failed: {bt_log.strip()[:500]}"
                     return result
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                pass
 
-            try:
-                ps_out = adb_shell(serial, f"pgrep -f {bpftrace_bin} || true", root=True)
+            with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                ps_out = adb_shell(serial, f"pgrep -f {safe_bt_bin} || true", root=True)
                 if not ps_out.strip():
-                    log = adb_shell(
+                    bt_log = adb_shell(
                         serial,
-                        f"cat {DEVICE_DUMP_DIR}/bpftrace.log 2>/dev/null || true",
-                        root=True, timeout=5,
+                        f"cat {log_device_path} 2>/dev/null || true",
+                        root=True,
+                        timeout=5,
                     )
-                    result.error = f"bpftrace exited prematurely. Log: {log.strip()[:500]}"
+                    result.error = f"bpftrace exited prematurely. Log: {bt_log.strip()[:500]}"
                     return result
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                pass
 
         if not attached:
             try:
-                log = adb_shell(
+                bt_log = adb_shell(
                     serial,
-                    f"cat {DEVICE_DUMP_DIR}/bpftrace.log 2>/dev/null || true",
-                    root=True, timeout=5,
+                    f"cat {log_device_path} 2>/dev/null || true",
+                    root=True,
+                    timeout=5,
                 )
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                log = "(could not read log)"
+                bt_log = "(could not read log)"
             result.error = (
                 f"bpftrace did not confirm attachment after 8s. "
-                f"Log: {log.strip()[:500]}"
+                f"Log: {bt_log.strip()[:500]}"
             )
             return result
 
         safe_pkg = shlex.quote(package_name)
 
-        try:
+        with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
             adb_shell(serial, f"am force-stop {safe_pkg}", root=False, timeout=5)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            pass
         time.sleep(0.5)
 
         try:
-            adb_shell(
+            launch_out = adb_shell(
                 serial,
                 f"monkey -p {safe_pkg} -c android.intent.category.LAUNCHER 1",
                 root=False,
                 timeout=10,
             )
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if "No activities found to run" in launch_out:
+                resolved = adb_shell(
+                    serial,
+                    f"cmd package resolve-activity --brief {safe_pkg} | tail -n 1",
+                    root=False,
+                    timeout=8,
+                ).strip()
+                safe_comp = validate_component_name(resolved, allow_relative=True)
+                if not safe_comp.startswith(f"{package_name}/"):
+                    raise ValueError(f"unresolved activity {resolved!r}")
+                adb_shell(serial, f"am start -n {shlex.quote(safe_comp)}", root=False, timeout=10)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
             result.error = f"failed to launch {package_name}"
             return result
 
@@ -594,6 +657,7 @@ class EbpfEngine(BaseEngine):
 
         if target_pid:
             from unpack.utils.wait import SmartWaiter
+
             waiter = SmartWaiter(
                 max_wait=max(float(self._wait_seconds), 20.0),
                 min_wait=5.0,
@@ -603,35 +667,40 @@ class EbpfEngine(BaseEngine):
             time.sleep(self._wait_seconds)
 
         try:
-            log = adb_shell(
+            bt_log = adb_shell(
                 serial,
-                f"cat {DEVICE_DUMP_DIR}/bpftrace.log 2>/dev/null || true",
+                f"cat {log_device_path} 2>/dev/null || true",
                 root=True,
                 timeout=10,
             )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            log = ""
+            bt_log = ""
 
-        dump_entries = _parse_dump_entries(log)
+        dump_entries = _parse_dump_entries(bt_log)
 
         for i, (pid, base_addr, size) in enumerate(dump_entries):
             dex_device_path = f"{DEVICE_DUMP_DIR}/dex_{i:03d}.dex"
-            try:
+            safe_dex_dev = shlex.quote(dex_device_path)
+            safe_pid = validate_pid(pid)
+            with contextlib.suppress(subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 adb_shell(
                     serial,
-                    f"sh {device_helper} {pid} {base_addr} {size} {dex_device_path}",
+                    f"sh {safe_helper} {safe_pid} {int(base_addr)} {int(size)} {safe_dex_dev}",
                     root=True,
                     timeout=30,
                 )
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                continue
 
         try:
-            ls_out = adb_shell(serial, f"ls {DEVICE_DUMP_DIR}/*.dex 2>/dev/null || true", root=True)
+            ls_out = adb_shell(
+                serial,
+                f"ls {safe_dump_dir}/*.dex 2>/dev/null || true",
+                root=True,
+            )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             ls_out = ""
 
         output_dir.mkdir(parents=True, exist_ok=True)
+        seen_digests: set[str] = set()
         for line in ls_out.splitlines():
             device_path = line.strip()
             if not device_path.endswith(".dex"):
@@ -640,18 +709,31 @@ class EbpfEngine(BaseEngine):
             local_path = output_dir / f"ebpf_{local_name}"
             try:
                 adb_cmd(serial, "pull", device_path, str(local_path), timeout=30)
-                if local_path.stat().st_size > 112:
+                if local_path.exists() and local_path.stat().st_size >= 112:
+                    raw_bytes = local_path.read_bytes()
+                    fixed_bytes = restore_erased_dex_magic(raw_bytes)
+                    if fixed_bytes[:4] not in (b"dex\n", b"cdex"):
+                        local_path.unlink(missing_ok=True)
+                        continue
+                    if fixed_bytes is not raw_bytes:
+                        local_path.write_bytes(fixed_bytes)
+                    digest = hashlib.sha256(fixed_bytes).hexdigest()
+                    if digest in seen_digests:
+                        local_path.unlink(missing_ok=True)
+                        continue
+                    seen_digests.add(digest)
                     result.dex_files.append(local_path)
                 else:
                     local_path.unlink(missing_ok=True)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
                 continue
 
         result.success = len(result.dex_files) > 0
         if not result.success and not result.error:
             probe_details = {
                 k: {"target": _get_probe_target(v), "verified": v.probeable}
-                for k, v in symbols.items() if k in usable
+                for k, v in symbols.items()
+                if k in usable
             }
             result.error = (
                 f"no DEX files captured. "
@@ -672,26 +754,35 @@ class EbpfEngine(BaseEngine):
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 log.debug("eBPF cleanup pkill ignored for %s: %s", pat, exc)
         try:
-            adb_shell(serial, f"rm -f {shlex.quote(DEVICE_SCRIPT_PATH)}", root=True, timeout=5)
+            adb_shell(
+                serial,
+                f"rm -rf {shlex.quote(DEVICE_SCRIPT_PATH)} {shlex.quote(DEVICE_DUMP_DIR)}",
+                root=True,
+                timeout=5,
+            )
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             log.debug("eBPF cleanup rm ignored: %s", exc)
 
 
 def _parse_dump_entries(log_text: str) -> list[tuple[int, int, int]]:
-    entries = []
-    for line in log_text.splitlines():
-        line = line.strip()
-        if not line.startswith("EBPF_DUMP:"):
+    entries: list[tuple[int, int, int]] = []
+    seen: set[tuple[int, int, int]] = set()
+    for raw_line in log_text.splitlines():
+        marker_idx = raw_line.find("EBPF_DUMP:")
+        if marker_idx < 0:
             continue
-        parts = line.split()
+        parts = raw_line[marker_idx:].split()
         if len(parts) < 4:
             continue
         try:
             pid = int(parts[1])
-            base_addr = int(parts[2], 16)
+            addr_raw = parts[2]
+            base_addr = int(addr_raw, 16) if addr_raw.lower().startswith("0x") else int(addr_raw)
             size = int(parts[3])
-            if pid > 0 and base_addr >= 0 and 112 < size < 100 * 1024 * 1024:
-                entries.append((pid, base_addr, size))
+            entry = (pid, base_addr, size)
+            if pid > 0 and base_addr > 0 and 112 <= size <= 100 * 1024 * 1024 and entry not in seen:
+                seen.add(entry)
+                entries.append(entry)
         except (ValueError, IndexError):
             continue
     return entries

@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from unpack.core.dispatcher import Dispatcher
 from unpack.core.scanner import ProtectionLevel, ScanResult
 from unpack.engines.base import DumpResult, EngineType
 from unpack.engines.ebpf_engine import (
-    _SymbolInfo,
     _generate_bpftrace_script,
     _get_probe_target,
     _parse_readelf_symbols,
+    _SymbolInfo,
     _verify_symbols_probeable,
 )
 
