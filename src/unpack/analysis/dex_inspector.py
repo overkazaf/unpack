@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from unpack.analysis.disasm import DecodedInstruction, FullDalvikDisassembler
-from unpack.analysis.ioc import categorize_string
+from unpack.analysis.ioc import categorize_string, classify_ioc
 from unpack.analysis.native import shannon_entropy
 from unpack.analysis.vmp import MethodClassification, VmpDetector
 from unpack.logging_config import get_logger
@@ -30,6 +30,7 @@ from unpack.repair.verifier import DexVerifier
 log = get_logger(__name__)
 
 _DEX_ENTRY_RE = re.compile(r"^classes\d*\.dex$")
+_MAX_APK_DEX_BYTES = 128 * 1024 * 1024
 
 
 def _descriptor_to_java(desc: str) -> str:
@@ -268,12 +269,16 @@ class StringHit:
     string_idx: int
     value: str
     category: str  # "url" | "ip" | "secret" | "anti_analysis" | "plain"
+    subcategory: str = ""
+    severity: str = "info"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "string_idx": self.string_idx,
             "value": self.value,
             "category": self.category,
+            "subcategory": self.subcategory,
+            "severity": self.severity,
         }
 
 
@@ -287,6 +292,8 @@ class DexInspector:
         self._vmp = VmpDetector()
         self._disasm = FullDalvikDisassembler()
         self._class_index: dict[str, ClassDef] = {}
+        self._native_method_idxs: set[int] = set()
+        self._native_fan_in: dict[int, int] = {}
         self._class_summaries: list[ClassSummary] | None = None
         self._build_class_index()
 
@@ -299,17 +306,43 @@ class DexInspector:
         return cls(data=dex_path.read_bytes(), name=dex_path.name)
 
     @classmethod
-    def from_apk(cls, apk_path: Path) -> dict[str, DexInspector]:
+    def from_apk(
+        cls,
+        apk_path: Path,
+        *,
+        max_entry_bytes: int = _MAX_APK_DEX_BYTES,
+        max_total_bytes: int = 512 * 1024 * 1024,
+    ) -> dict[str, DexInspector]:
         inspectors: dict[str, DexInspector] = {}
         if not zipfile.is_zipfile(apk_path):
             return inspectors
+        total_read = 0
         with zipfile.ZipFile(apk_path, "r") as zf:
-            dex_names = sorted(n for n in zf.namelist() if _DEX_ENTRY_RE.match(n))
-            for name in dex_names:
+            dex_infos = sorted(
+                (i for i in zf.infolist() if _DEX_ENTRY_RE.match(i.filename)),
+                key=lambda i: i.filename,
+            )
+            for info in dex_infos:
+                remaining = max_total_bytes - total_read
+                if remaining <= 0:
+                    break
+                eff_limit = min(max_entry_bytes, remaining)
+                if info.filename in inspectors or info.file_size > eff_limit:
+                    continue
                 try:
-                    inspectors[name] = cls.from_bytes(zf.read(name), name=name)
+                    with zf.open(info, "r") as fp:
+                        raw = fp.read(eff_limit + 1)
+                    if len(raw) > eff_limit:
+                        log.debug(
+                            "DexInspector.from_apk skipping oversized stream %s (>%d bytes)",
+                            info.filename,
+                            eff_limit,
+                        )
+                        continue
+                    total_read += len(raw)
+                    inspectors[info.filename] = cls.from_bytes(raw, name=info.filename)
                 except Exception as exc:
-                    log.debug("DexInspector.from_apk skipping corrupt entry %s: %s", name, exc)
+                    log.debug("DexInspector.from_apk skipping corrupt entry %s: %s", info.filename, exc)
                     continue
         return inspectors
 
@@ -318,6 +351,21 @@ class DexInspector:
             desc = self.dex.get_type_name(cdef.class_idx) or f"Lclass_{cdef.class_idx};"
             self._class_index[desc] = cdef
             self._class_index[_descriptor_to_java(desc)] = cdef
+            if cdef.class_data:
+                for m in cdef.class_data.direct_methods + cdef.class_data.virtual_methods:
+                    if m.access_flags & 0x0100:
+                        self._native_method_idxs.add(m.method_idx)
+
+        if self._native_method_idxs:
+            for cdef in self.dex.class_defs:
+                if not cdef.class_data:
+                    continue
+                for m in cdef.class_data.direct_methods + cdef.class_data.virtual_methods:
+                    ci = m.code_item
+                    if ci and 0 < ci.insns_size <= self._vmp.MAX_NATIVE_BRIDGE_STUB_UNITS:
+                        t_idx = self._vmp.first_invoke_target(ci.insns, ci.insns_size)
+                        if t_idx is not None and t_idx in self._native_method_idxs:
+                            self._native_fan_in[t_idx] = self._native_fan_in.get(t_idx, 0) + 1
 
     def _classify_method(self, method: EncodedMethod) -> tuple[str, str]:
         flags = method.access_flags
@@ -332,21 +380,29 @@ class DexInspector:
         method_name = self.dex.get_method_name(method.method_idx) or ""
         target_cls: str | None = None
         target_meth: str | None = None
-        if 0 < ci.insns_size <= self._vmp.MAX_VMP_STUB_UNITS:
+        target_is_native = False
+        fan_in = 0
+        if 0 < ci.insns_size <= self._vmp.MAX_NATIVE_BRIDGE_STUB_UNITS:
             t_idx = self._vmp.first_invoke_target(ci.insns, ci.insns_size)
             if t_idx is not None:
                 target_cls, target_meth = self.dex.get_method_full(t_idx)
+                target_is_native = t_idx in self._native_method_idxs
+                fan_in = self._native_fan_in.get(t_idx, 0)
 
         cls_bucket = self._vmp.classify_insns(
             ci.insns,
             ci.insns_size,
             method_name=method_name,
             invoke_target_class=target_cls,
+            invoke_target_is_native=target_is_native,
+            native_fan_in=fan_in,
         )
         if cls_bucket == MethodClassification.NOP:
             return "nop", ""
         if cls_bucket == MethodClassification.VMP_STUB:
-            target = f"{target_cls or ''}->{target_meth or ''}" if (target_cls or target_meth) else ""
+            target = (
+                f"{target_cls or ''}->{target_meth or ''}" if (target_cls or target_meth) else ""
+            )
             return "vmp_stub", target
         return "normal", ""
 
@@ -361,16 +417,19 @@ class DexInspector:
             pkg, simple = _split_package(java_name)
             sup = (
                 self.dex.get_type_name(cdef.superclass_idx) or ""
-                if cdef.superclass_idx != 0xFFFFFFFF else ""
+                if cdef.superclass_idx != 0xFFFFFFFF
+                else ""
             )
 
             methods = (
                 list(cdef.class_data.direct_methods) + list(cdef.class_data.virtual_methods)
-                if cdef.class_data else []
+                if cdef.class_data
+                else []
             )
             field_count = (
                 len(cdef.class_data.static_fields) + len(cdef.class_data.instance_fields)
-                if cdef.class_data else 0
+                if cdef.class_data
+                else 0
             )
             nop_c = 0
             vmp_c = 0
@@ -473,13 +532,14 @@ class DexInspector:
 
         filtered = items
         if pkg:
-            filtered = [c for c in filtered if c.package == pkg or c.package.startswith(pkg + ".")]
+            filtered = [
+                c for c in filtered if c.package == pkg or c.package.startswith(pkg + ".")
+            ]
         if h:
             filtered = [c for c in filtered if c.health == h]
         if q:
             filtered = [
-                c for c in filtered
-                if q in c.java_name.lower() or q in c.descriptor.lower()
+                c for c in filtered if q in c.java_name.lower() or q in c.descriptor.lower()
             ]
 
         total = len(filtered)
@@ -502,7 +562,8 @@ class DexInspector:
         pkg, _ = _split_package(java_name)
         sup = (
             self.dex.get_type_name(cdef.superclass_idx) or ""
-            if cdef.superclass_idx != 0xFFFFFFFF else ""
+            if cdef.superclass_idx != 0xFFFFFFFF
+            else ""
         )
 
         fields: list[FieldSummary] = []
@@ -640,6 +701,8 @@ class DexInspector:
     ) -> list[StringHit]:
         q = query.strip().lower()
         cat_filter = category.strip().lower()
+        if cat_filter == "all":
+            cat_filter = ""
         hits: list[StringHit] = []
         total_strings = min(self.dex.header.string_ids_size, 200_000)
 
@@ -647,12 +710,25 @@ class DexInspector:
             val = self.dex.get_string(idx)
             if not val:
                 continue
-            cat = self._categorize_string(val)
-            if cat_filter and cat != cat_filter:
+            finding = classify_ioc(val)
+            cat = finding.category if finding else "plain"
+            ext_cat = finding.extended_category if finding else "plain"
+            subcat = finding.subcategory if finding else ""
+            sev = finding.severity if finding else "info"
+
+            if cat_filter and cat != cat_filter and ext_cat != cat_filter and subcat != cat_filter:
                 continue
             if q and q not in val.lower():
                 continue
-            hits.append(StringHit(string_idx=idx, value=val[:512], category=cat))
+            hits.append(
+                StringHit(
+                    string_idx=idx,
+                    value=val[:512],
+                    category=cat,
+                    subcategory=subcat,
+                    severity=sev,
+                )
+            )
             if len(hits) >= limit:
                 break
         return hits

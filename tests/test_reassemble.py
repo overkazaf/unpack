@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import zipfile
 
-import pytest
-
 from unpack.repair.reassemble import ClassMapper, DexClassLister, ReassembleResult
 
 

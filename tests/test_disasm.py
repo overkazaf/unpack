@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unpack.analysis.disasm import DalvikDecoder, FORMAT_SIZES, Instruction, OPCODE_TABLE
+from unpack.analysis.disasm import FORMAT_SIZES, OPCODE_TABLE, DalvikDecoder, Instruction
 
 
 class TestFormatSizes:

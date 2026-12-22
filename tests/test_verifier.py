@@ -4,7 +4,7 @@ import struct
 
 import pytest
 
-from unpack.repair.verifier import DexVerifier, VerifyResult
+from unpack.repair.verifier import DexVerifier
 
 
 @pytest.fixture

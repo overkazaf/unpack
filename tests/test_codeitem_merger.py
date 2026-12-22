@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unpack.repair.codeitem_merger import CodeItemMerger, CapturedCodeItem, MergeResult
+from unpack.repair.codeitem_merger import CapturedCodeItem, CodeItemMerger, MergeResult
 
 
 class TestMergeResult:

@@ -1,3 +1,9 @@
+from unpack.repair.codeitem_merger import (
+    CapturedCodeItem,
+    CodeItemMerger,
+    MergeResult,
+    score_bytecode_quality,
+)
 from unpack.repair.dex_parser import (
     ClassDef,
     CodeItem,
@@ -5,12 +11,28 @@ from unpack.repair.dex_parser import (
     DexHeader,
     EncodedMethod,
     decode_access_flags,
+    has_valid_dex_header_markers,
 )
 from unpack.repair.dex_repair import DexRepairPipeline, FieldDiff, RepairDiff, RepairResult
 from unpack.repair.verifier import DexVerifier, VerifyCheck, VerifyResult
 
 __all__ = [
-    "DexFile", "DexHeader", "ClassDef", "EncodedMethod", "CodeItem", "decode_access_flags",
-    "DexRepairPipeline", "RepairResult", "RepairDiff", "FieldDiff",
-    "DexVerifier", "VerifyResult", "VerifyCheck",
+    "CapturedCodeItem",
+    "ClassDef",
+    "CodeItem",
+    "CodeItemMerger",
+    "DexFile",
+    "DexHeader",
+    "DexRepairPipeline",
+    "DexVerifier",
+    "EncodedMethod",
+    "FieldDiff",
+    "MergeResult",
+    "RepairDiff",
+    "RepairResult",
+    "VerifyCheck",
+    "VerifyResult",
+    "decode_access_flags",
+    "has_valid_dex_header_markers",
+    "score_bytecode_quality",
 ]
