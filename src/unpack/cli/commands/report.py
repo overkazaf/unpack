@@ -74,7 +74,7 @@ def report(
     if apk is not None and not apk.exists():
         common.fail_missing("APK", apk, json_stdout=json_stdout, plain_stderr=plain_stderr)
 
-    source_apk = apk if apk is not None else (target if target.is_file() and target.suffix.lower() == ".apk" else None)
+    source_apk = apk if apk is not None else (target if common.is_apk_archive_path(target) else None)
     if source_apk is not None and not zipfile.is_zipfile(source_apk):
         common.fail_error(
             t("err.corrupt_apk", eff, path=source_apk),

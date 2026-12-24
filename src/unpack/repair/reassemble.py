@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from unpack.logging_config import get_logger
-from unpack.repair.dex_parser import DexFile
+from unpack.repair.dex_parser import DexFile, natural_dex_sort_key
 
 log = get_logger(__name__)
 
 # Matches classes.dex, classes2.dex, classes10.dex, ... at the root of the APK zip.
 _DEX_NAME_RE = re.compile(r"^classes\d*\.dex$")
 _MAX_APK_DEX_ENTRY_BYTES = 128 * 1024 * 1024
+_MAX_APK_DEX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 
 
 class DexClassLister:
@@ -25,7 +26,7 @@ class DexClassLister:
 
     def list_classes(self, dex_data: bytes) -> list[str]:
         """Parse raw DEX bytes and return the class descriptors it defines."""
-        dex = DexFile.parse(dex_data)
+        dex = DexFile.parse(dex_data, parse_class_data=False)
         names: list[str] = []
         for cdef in dex.class_defs:
             name = dex.get_type_name(cdef.class_idx)
@@ -42,12 +43,12 @@ class DexClassLister:
         apk_path: Path,
         *,
         max_entry_bytes: int = _MAX_APK_DEX_ENTRY_BYTES,
-        max_total_bytes: int = 512 * 1024 * 1024,
+        max_total_bytes: int = _MAX_APK_DEX_TOTAL_BYTES,
     ) -> dict[str, list[str]]:
-        """Read every top-level ``classes*.dex`` entry from an APK.
+        """Read every top-level ``classes*.dex`` entry from an APK in natural DEX order.
 
-        Returns a mapping of DEX entry name (e.g. ``classes.dex``,
-        ``classes2.dex``) to the list of class descriptors it defines.
+        Returns a mapping of DEX entry name (``classes.dex``, ``classes2.dex``, ...,
+        ``classes10.dex``) to the list of class descriptors it defines.
         DEX entries that fail to parse or exceed safety caps are kept with
         an empty class list rather than raising.
         """
@@ -56,7 +57,7 @@ class DexClassLister:
         with zipfile.ZipFile(apk_path) as zf:
             dex_infos = sorted(
                 (info for info in zf.infolist() if _DEX_NAME_RE.match(info.filename)),
-                key=lambda info: info.filename,
+                key=lambda info: natural_dex_sort_key(info.filename),
             )
             for info in dex_infos:
                 if info.filename in result:

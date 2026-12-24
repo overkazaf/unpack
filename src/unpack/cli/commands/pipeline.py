@@ -38,16 +38,27 @@ def _render_offline_pipeline(
     repack: bool = False,
     report_html: Path | None = None,
     lang: str = "en",
+    planned_active_steps: int | None = None,
 ) -> dict[str, Any]:
     """Execute ``unpack.core.pipeline.run_offline_pipeline`` with Rich CLI rendering."""
+    emitted_step = 0
+    # Offline execution runs 6 stage_start events (+1 if repack, +1 separate verify header if blueprint had 7/8 stages)
+    emit_separate_verify = bool(
+        planned_active_steps is not None and planned_active_steps >= (8 if repack else 7) and not skip_repair
+    )
+    eff_total = planned_active_steps or (7 if repack else 6)
 
     def _on_event(event: str, payload: dict[str, Any]) -> None:
+        nonlocal emitted_step
         con = common.console
         if event == "stage_start":
+            emitted_step += 1
+            total_to_show = eff_total if emit_separate_verify else int(payload["total_steps"])
+            step_to_show = emitted_step if emit_separate_verify else int(payload["step"])
             render_pipeline_step(
                 con,
-                int(payload["step"]),
-                int(payload["total_steps"]),
+                step_to_show,
+                total_to_show,
                 str(payload["title"]),
                 detail=payload.get("detail"),
                 lang=lang,
@@ -65,6 +76,16 @@ def _render_offline_pipeline(
         elif event == "repair_done":
             print_repair_summary(con, payload["repair_results"], lang=lang)
         elif event == "verify_done":
+            if emit_separate_verify:
+                emitted_step += 1
+                render_pipeline_step(
+                    con,
+                    emitted_step,
+                    eff_total,
+                    t("pipe.stage.verify.title", lang),
+                    detail=None,
+                    lang=lang,
+                )
             print_verify_summary(con, payload["verify_results"], lang=lang)
         elif event == "vmp_done":
             print_vmp_summary(
@@ -222,16 +243,18 @@ def pipeline(
         print(json.dumps(plan, indent=2, ensure_ascii=False))
         return
 
-    render_pipeline_blueprint(common.console, plan, lang=eff)
+    will_exec_now = bool(execute and not explain)
+    render_pipeline_blueprint(common.console, plan, lang=eff, show_next_steps=not will_exec_now)
 
     if output_json:
         output_json.parent.mkdir(parents=True, exist_ok=True)
         output_json.write_text(json.dumps(plan, indent=2, ensure_ascii=False), encoding="utf-8")
         common.console.print(f"  [{C_DIM}]{safe(t('cli.saved_to', eff, path=output_json))}[/]")
 
-    if execute and not explain:
+    if will_exec_now:
         try:
             if plan["mode"] == "offline":
+                active_stages = sum(1 for s in (plan.get("stages") or []) if s.get("will_run"))
                 _render_offline_pipeline(
                     apk,
                     output=output,
@@ -239,6 +262,7 @@ def pipeline(
                     repack=repack,
                     report_html=report_html,
                     lang=eff,
+                    planned_active_steps=active_stages or None,
                 )
             else:
                 dump(

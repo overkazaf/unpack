@@ -1051,13 +1051,18 @@ def _run_offline_worker(
                 with ctx.lock:
                     sample["scan_result"] = scan_dict
                 insp_dict = ctx.ensure_apk_inspect(sample, force=False)
+                pub_snap = ctx.public_sample(sample)
+                fused_risk = int(pub_snap.get("risk_score") or insp_dict.get("risk_score", 0))
+                fused_grade = str(pub_snap.get("risk_grade") or insp_dict.get("risk_grade", "A"))
                 job_mgr.set_phase_data(job_id, "scan", scan_dict)
                 job_mgr.set_phase_data(
                     job_id,
                     "inspect",
                     {
-                        "risk_score": insp_dict.get("risk_score", 0),
-                        "risk_grade": insp_dict.get("risk_grade", "A"),
+                        "risk_score": fused_risk,
+                        "risk_grade": fused_grade,
+                        "static_risk_score": insp_dict.get("risk_score", 0),
+                        "static_risk_grade": insp_dict.get("risk_grade", "A"),
                         "native_libs": len(insp_dict.get("native_libs") or []),
                         "findings": len(insp_dict.get("findings") or []),
                     },
@@ -1071,8 +1076,8 @@ def _run_offline_worker(
                     "anti_frida_risk": scan_dict.get("anti_frida_risk", "low"),
                     "frameworks": list(scan_dict.get("detected_frameworks") or insp_dict.get("frameworks") or []),
                     "native_obfuscators": list(scan_dict.get("native_obfuscators") or []),
-                    "risk_score": insp_dict.get("risk_score", 0),
-                    "risk_grade": insp_dict.get("risk_grade", "A"),
+                    "risk_score": fused_risk,
+                    "risk_grade": fused_grade,
                     "native_libs": len(insp_dict.get("native_libs") or []),
                     "findings": len(insp_dict.get("findings") or []),
                 }
@@ -1093,9 +1098,9 @@ def _run_offline_worker(
                         else "Open Scan & Intelligence to inspect the full evidence matrix and manifest findings."
                     ),
                     log_message=(
-                        f"扫描剖析完成：加固={packer_lbl}，风险分={scan_metrics['risk_score']}，发现项={scan_metrics['findings']}。"
+                        f"扫描剖析完成：加固={packer_lbl}，风险分={scan_metrics['risk_score']}/100，发现项={scan_metrics['findings']}。"
                         if is_zh
-                        else f"Scan & inspect done: packer={packer_lbl}, risk={scan_metrics['risk_score']}, findings={scan_metrics['findings']}."
+                        else f"Scan & inspect done: packer={packer_lbl}, risk={scan_metrics['risk_score']}/100, findings={scan_metrics['findings']}."
                     ),
                 )
         else:

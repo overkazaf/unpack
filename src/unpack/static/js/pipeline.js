@@ -237,11 +237,16 @@
   function buildPipelineCliEquivalent(sample, selectedMode, p) {
     const target = `"${sample.name}"`;
     if (selectedMode === "device_standard" || selectedMode === "device_deep") {
+      const extraFlags = [];
+      if (p.deep || selectedMode === "device_deep") extraFlags.push("--deep");
+      if (!p.antiDetect) extraFlags.push("--no-anti-detect");
+      if (p.timeout && Number(p.timeout) !== 15) extraFlags.push("--timeout", String(Number(p.timeout)));
+      if (global.UnpackUI && typeof global.UnpackUI.buildDumpCliCommand === "function") {
+        return global.UnpackUI.buildDumpCliCommand(sample.name, p.engine || "", extraFlags);
+      }
       const parts = ["unpack", "dump", target];
-      if (p.engine) parts.push(`--engine ${p.engine}`);
-      if (p.deep || selectedMode === "device_deep") parts.push("--deep");
-      if (!p.antiDetect) parts.push("--no-anti-detect");
-      if (p.timeout && Number(p.timeout) !== 15) parts.push(`--timeout ${Number(p.timeout)}`);
+      if (p.engine) parts.push(`-e ${p.engine}`);
+      parts.push(...extraFlags);
       return parts.join(" ");
     }
     if (selectedMode === "repair_repack") {

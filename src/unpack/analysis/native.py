@@ -17,7 +17,6 @@ import math
 import re
 import struct
 import zipfile
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -80,11 +79,24 @@ _EM_MAP: dict[int, str] = {
 }
 
 _VMP_SYMBOL_PATTERNS: tuple[str, ...] = (
-    "vmp", "vm_interpret", "vminterpret", "bytecode_handler",
+    "vm_interpret", "vminterpret", "bytecode_handler",
     "vmp_entry", "vmpentry", "runvmp", "vmp_decode", "vm_exec",
+    "vmp_exec", "vmp_dispatch", "vmp_handler", "vmp_bridge", "vmp_stub", "libvmp",
+)
+# Case-aware VMP identifier boundary matcher rejecting C++ Itanium parameter codes
+# (e.g. RVmPv, EPKvmPm, JavaVMP7_JavaVM) and C functions like sqlite3_vmprintf.
+_VMP_TOKEN_RE = re.compile(
+    r"(?<!Java)(?<!java)(?:"
+    r"(?:^|[_0-9]|(?<=[a-z]))(?:Vmp|VMP)(?:$|[_0-9]|(?=[A-Z][a-z]))"
+    r"|(?:^|[_0-9])vmp(?:$|[_0-9]|(?=[A-Z])|v$)"
+    r")"
 )
 _DEX2C_SYMBOL_PATTERNS: tuple[str, ...] = (
-    "dex2c", "java2c", "dtcloader", "native_bridge",
+    "dtcloader",
+)
+_DEX2C_TOKEN_RE = re.compile(
+    r"(?<!convert)(?:^|lib|[_0-9])(?:dex2c|java2c|native_bridge)(?:$|[_0-9]|v$)",
+    re.IGNORECASE,
 )
 _ANTI_DEBUG_PATTERNS: tuple[str, ...] = (
     "ptrace", "inotify_add_watch", "frida", "gum-js-loop",
@@ -117,15 +129,19 @@ _JNI_METHOD_SIG_RE = re.compile(
 
 
 def shannon_entropy(data: bytes) -> float:
-    """Compute Shannon entropy in bits/byte (range 0.0 .. 8.0)."""
+    """Compute Shannon entropy in bits/byte (range 0.0 .. 8.0) using C-level byte counting."""
     if not data:
         return 0.0
-    length = len(data)
-    counts = Counter(data)
+    sample = data if len(data) <= 65536 else data[:: max(2, len(data) // 65536)]
+    length = len(sample)
+    count_fn = sample.count
+    log2 = math.log2
     ent = 0.0
-    for count in counts.values():
-        p = count / length
-        ent -= p * math.log2(p)
+    for b in range(256):
+        c = count_fn(b)
+        if c:
+            p = c / length
+            ent -= p * log2(p)
     return round(ent, 3)
 
 
@@ -268,10 +284,11 @@ class NativeAnalyzer:
             return info
 
         info.is_elf = True
-        self._parse_elf_builtin(data, info)
+        has_builtin_symbols = self._parse_elf_builtin(data, info)
 
-        # Optional LIEF enrichment when available
-        self._try_enrich_lief(data, info)
+        # Optional LIEF fallback enrichment when builtin parser found neither symbols nor sections
+        if not has_builtin_symbols and not info.sections:
+            self._try_enrich_lief(data, info)
 
         # Derive risk flags
         self._compute_risk_flags(info)
@@ -292,13 +309,16 @@ class NativeAnalyzer:
         results: list[NativeLibInfo] = []
         if not zipfile.is_zipfile(apk_path):
             return results
-        total_read = 0
-        with zipfile.ZipFile(apk_path, "r") as zf:
+        total_read = [0]
+
+        def _collect_from_zf(zf: zipfile.ZipFile, path_prefix: str = "") -> None:
             so_entries = sorted(
                 e for e in zf.namelist() if e.startswith("lib/") and e.endswith(".so")
             )
-            for entry in so_entries[:max_libs]:
-                remaining = max_total_bytes - total_read
+            for entry in so_entries:
+                if len(results) >= max_libs:
+                    break
+                remaining = max_total_bytes - total_read[0]
                 if remaining <= 0:
                     break
                 eff_limit = min(max_entry_bytes, remaining)
@@ -313,19 +333,53 @@ class NativeAnalyzer:
                         continue
                 except (KeyError, ValueError, zipfile.BadZipFile, OSError):
                     continue
-                total_read += len(data)
+                total_read[0] += len(data)
                 basename = entry.rsplit("/", 1)[-1]
                 abi = _infer_abi_from_path(entry)
-                results.append(self.analyze_bytes(data, name=basename, abi=abi, path=entry))
+                full_path = f"{path_prefix}{entry}" if path_prefix else entry
+                results.append(self.analyze_bytes(data, name=basename, abi=abi, path=full_path))
+
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            _collect_from_zf(zf)
+            if not results:
+                # Transparent fallback for .apks / .xapk split bundles storing .so inside split_*.apk
+                nested_apks = sorted(
+                    (
+                        i
+                        for i in zf.infolist()
+                        if not i.is_dir() and i.filename.lower().endswith(".apk")
+                    ),
+                    key=lambda i: (
+                        0 if i.filename.rsplit("/", 1)[-1].lower() == "base.apk" else 1,
+                        i.filename,
+                    ),
+                )
+                for apk_info in nested_apks:
+                    if len(results) >= max_libs or total_read[0] >= max_total_bytes:
+                        break
+                    split_cap = min(max_total_bytes - total_read[0] + 64 * 1024 * 1024, max_total_bytes)
+                    if apk_info.file_size > split_cap:
+                        continue
+                    try:
+                        with zf.open(apk_info, "r") as fp:
+                            nested_bytes = fp.read(split_cap + 1)
+                        if len(nested_bytes) > split_cap:
+                            continue
+                        base_name = apk_info.filename.rsplit("/", 1)[-1]
+                        pref = "" if base_name.lower() == "base.apk" else f"{base_name}!"
+                        with zipfile.ZipFile(io.BytesIO(nested_bytes), "r") as inner_zf:
+                            _collect_from_zf(inner_zf, path_prefix=pref)
+                    except (ValueError, zipfile.BadZipFile, OSError):
+                        continue
         return results
 
     # -- Builtin ELF32 / ELF64 parser --------------------------------------
 
-    def _parse_elf_builtin(self, data: bytes, info: NativeLibInfo) -> None:
+    def _parse_elf_builtin(self, data: bytes, info: NativeLibInfo) -> bool:
         ei_class = data[4]
         ei_data = data[5]
         if ei_class not in (_ELFCLASS32, _ELFCLASS64):
-            return
+            return False
         endian = "<" if ei_data == _ELFDATA2LSB else (">" if ei_data == _ELFDATA2MSB else "<")
         is64 = ei_class == _ELFCLASS64
         ptr_sz = 8 if is64 else 4
@@ -334,7 +388,7 @@ class NativeAnalyzer:
         try:
             if is64:
                 if len(data) < 64:
-                    return
+                    return False
                 e_type, e_machine = struct.unpack_from(f"{endian}HH", data, 16)
                 e_phoff, e_shoff = struct.unpack_from(f"{endian}QQ", data, 32)
                 e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(
@@ -347,7 +401,7 @@ class NativeAnalyzer:
                     f"{endian}5H", data, 42
                 )
         except struct.error:
-            return
+            return False
 
         info.arch = _EM_MAP.get(e_machine, f"machine_{e_machine}")
         info.is_pie = e_type == _ET_DYN
@@ -649,6 +703,7 @@ class NativeAnalyzer:
 
         # Detect OLLVM AArch64 control-flow flattening / string decryptors in .text
         self._detect_ollvm_heuristics(data, text_slice, info)
+        return bool(symbols)
 
     @staticmethod
     def _estimate_dynsym_count(
@@ -693,8 +748,7 @@ class NativeAnalyzer:
             movk_cnt = 0
             csel_cnt = 0
             cmp_cnt = 0
-            for idx in range(insn_count):
-                word = struct.unpack_from("<I", text_slice, idx * 4)[0]
+            for (word,) in struct.iter_unpack("<I", memoryview(text_slice)[: insn_count * 4]):
                 # AArch64 MOVK (32/64-bit): (word & 0x7F800000) == 0x72800000
                 if (word & 0x7F800000) == 0x72800000:
                     movk_cnt += 1
@@ -760,14 +814,23 @@ class NativeAnalyzer:
                 jni_set.add(sym)
             if sym in ("__stack_chk_fail", "__stack_chk_guard"):
                 info.has_canary = True
-            for pat in _VMP_SYMBOL_PATTERNS:
-                if pat in lower:
-                    vmp_set.add(sym)
-                    break
-            for pat in _DEX2C_SYMBOL_PATTERNS:
-                if pat in lower:
-                    dex2c_set.add(sym)
-                    break
+            if (
+                "vmp" in lower or "vm_" in lower or "vminterpret" in lower or "bytecode_handler" in lower
+            ) and (
+                any(pat in lower for pat in _VMP_SYMBOL_PATTERNS)
+                or ("vmp" in lower and _VMP_TOKEN_RE.search(sym) is not None)
+            ):
+                vmp_set.add(sym)
+            if (
+                "dex2c" in lower
+                or "java2c" in lower
+                or "dtcloader" in lower
+                or "native_bridge" in lower
+            ) and (
+                any(pat in lower for pat in _DEX2C_SYMBOL_PATTERNS)
+                or _DEX2C_TOKEN_RE.search(sym) is not None
+            ):
+                dex2c_set.add(sym)
             for pat in _ANTI_DEBUG_PATTERNS:
                 if pat in lower:
                     antidbg_set.add(sym)

@@ -296,7 +296,10 @@ class DexRepairPipeline:
             and (header.data_size > 0 or actual == eff_hsize)
         )
         if not data_off_valid:
-            expected_data_off = eff_hsize
+            if eff_hsize <= header.data_off < actual:
+                expected_data_off = header.data_off
+            else:
+                expected_data_off = eff_hsize
             expected_data_size = max(0, actual - expected_data_off)
             struct.pack_into(f"{fmt}I", data, 104, expected_data_size)
             struct.pack_into(f"{fmt}I", data, 108, expected_data_off)
@@ -353,7 +356,7 @@ class DexRepairPipeline:
         map_size = struct.unpack_from(f"{fmt}I", data, map_off)[0]
         map_entry_size = 12
         expected_end = map_off + 4 + map_size * map_entry_size
-        if map_size == 0 or map_size > 64 or expected_end > file_len:
+        if map_size == 0 or map_size > 128 or expected_end > file_len:
             struct.pack_into(f"{fmt}I", data, 52, 0)
             actions.append(
                 f"zeroed corrupt map_off: {map_off:#x} "

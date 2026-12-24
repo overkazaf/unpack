@@ -98,9 +98,14 @@
     return badge(label, tone);
   }
 
-  function ringGauge(pct, label, tone = "accent") {
+  function ringGauge(pct, label, tone = "accent", displayText = null) {
     const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
-    const r = 24;
+    const textStr =
+      displayText !== null && displayText !== undefined && String(displayText).trim() !== ""
+        ? String(displayText).trim()
+        : `${clamped}%`;
+    const fontSize = textStr.length >= 7 ? "9.8" : textStr.length >= 6 ? "10.5" : "13";
+    const r = 26;
     const c = 2 * Math.PI * r;
     const offset = c * (1 - clamped / 100);
     const st = safeTone(tone, "accent");
@@ -116,17 +121,112 @@
         : "var(--accent)";
     return `
       <div class="gauge-box">
-        <svg width="62" height="62" viewBox="0 0 62 62" aria-label="${esc(label)} ${clamped}%">
-          <circle cx="31" cy="31" r="${r}" fill="none" stroke="var(--border)" stroke-width="5"/>
-          <circle cx="31" cy="31" r="${r}" fill="none" stroke="${colorVar}" stroke-width="5"
+        <svg width="66" height="66" viewBox="0 0 66 66" aria-label="${esc(label)} ${esc(textStr)}">
+          <circle cx="33" cy="33" r="${r}" fill="none" stroke="var(--border)" stroke-width="5"/>
+          <circle cx="33" cy="33" r="${r}" fill="none" stroke="${colorVar}" stroke-width="5"
             stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
-            transform="rotate(-90 31 31)"/>
-          <text x="31" y="35" text-anchor="middle" fill="var(--text-primary)"
-            font-family="var(--font-mono)" font-size="13" font-weight="700">${clamped}%</text>
+            transform="rotate(-90 33 33)"/>
+          <text x="33" y="37" text-anchor="middle" fill="var(--text-primary)"
+            font-family="var(--font-mono)" font-size="${fontSize}" font-weight="700">${esc(textStr)}</text>
         </svg>
         <div class="gauge-lbl">${esc(label)}</div>
       </div>
     `;
+  }
+
+  function normalizeDumpCliFlags(engine, rawFlags) {
+    const rawTokens = [];
+    if (Array.isArray(rawFlags)) {
+      rawFlags.forEach((item) => {
+        String(item || "")
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .forEach((tok) => rawTokens.push(tok));
+      });
+    } else if (typeof rawFlags === "string" && rawFlags.trim()) {
+      rawFlags
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((tok) => rawTokens.push(tok));
+    }
+
+    let flagEngine = "";
+    const extraFlags = [];
+    const seenStandalone = new Set();
+
+    for (let i = 0; i < rawTokens.length; i++) {
+      const tok = rawTokens[i];
+      if (tok === "-e" || tok === "--engine") {
+        const nextTok = i + 1 < rawTokens.length ? rawTokens[i + 1] : "";
+        if (nextTok && !nextTok.startsWith("-")) {
+          if (!flagEngine) flagEngine = nextTok;
+          i += 1;
+        }
+        continue;
+      }
+      if (tok.startsWith("-e=") || tok.startsWith("--engine=")) {
+        const val = tok.slice(tok.indexOf("=") + 1).trim();
+        if (val && !flagEngine) flagEngine = val;
+        continue;
+      }
+      const nextIsValue =
+        tok.startsWith("-") &&
+        !tok.includes("=") &&
+        i + 1 < rawTokens.length &&
+        !rawTokens[i + 1].startsWith("-");
+      if (nextIsValue) {
+        extraFlags.push(tok, rawTokens[i + 1]);
+        i += 1;
+        continue;
+      }
+      if (!seenStandalone.has(tok)) {
+        seenStandalone.add(tok);
+        extraFlags.push(tok);
+      }
+    }
+
+    const cleanEngine = String(engine || flagEngine || "")
+      .replace(/^(?:-e|--engine)(?:=|\s+)/, "")
+      .trim();
+    return cleanEngine ? ["-e", cleanEngine, ...extraFlags] : extraFlags;
+  }
+
+  function buildDumpCliCommand(sampleName, engine, rawFlags) {
+    const target = `"${String(sampleName || "app.apk").replace(/"/g, '\\"')}"`;
+    const flags = normalizeDumpCliFlags(engine, rawFlags);
+    return `unpack dump ${target}${flags.length ? ` ${flags.join(" ")}` : ""}`;
+  }
+
+  function dexNaturalCompare(aName, bName) {
+    const parseKey = (raw) => {
+      let base = String(raw || "").trim().split("/").pop() || "";
+      let prefix = "";
+      if (base.includes("__")) {
+        const idx = base.indexOf("__");
+        const candBase = base.slice(idx + 2);
+        if (candBase.toLowerCase().endsWith(".dex")) {
+          prefix = base.slice(0, idx).toLowerCase();
+          base = candBase;
+        }
+      }
+      const m = /^classes(\d*)\.dex$/i.exec(base);
+      return {
+        prefixTier: prefix ? 1 : 0,
+        prefix,
+        dexTier: m ? 0 : 1,
+        dexNum: m ? (m[1] ? Number(m[1]) : 1) : 0,
+        baseLower: base.toLowerCase(),
+      };
+    };
+    const ka = parseKey(aName);
+    const kb = parseKey(bName);
+    if (ka.prefixTier !== kb.prefixTier) return ka.prefixTier - kb.prefixTier;
+    if (ka.prefix !== kb.prefix) return ka.prefix.localeCompare(kb.prefix);
+    if (ka.dexTier !== kb.dexTier) return ka.dexTier - kb.dexTier;
+    if (ka.dexTier === 0 && ka.dexNum !== kb.dexNum) return ka.dexNum - kb.dexNum;
+    return ka.baseLower.localeCompare(kb.baseLower, undefined, { numeric: true });
   }
 
   function kpi(label, value, sub = "", tone = "") {
@@ -385,6 +485,9 @@
     healthBadge,
     kindBadge,
     ringGauge,
+    normalizeDumpCliFlags,
+    buildDumpCliCommand,
+    dexNaturalCompare,
     kpi,
     copyChip,
     cliCommandBar,

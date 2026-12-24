@@ -63,14 +63,12 @@ FRAMEWORK_SIGNATURES: tuple[FrameworkSignature, ...] = (
         name="Unity (IL2CPP)",
         so_files=("libil2cpp.so",),
         entry_prefixes=("assets/bin/Data/Managed/Metadata/",),
-        dex_markers=(b"Lcom/unity3d/player/UnityPlayer",),
         owns_primary_logic=True,
     ),
     FrameworkSignature(
         name="Unity",
         so_files=("libunity.so",),
         entry_prefixes=("assets/bin/Data/",),
-        dex_markers=(b"Lcom/unity3d/player/UnityPlayer",),
         owns_primary_logic=True,
     ),
     FrameworkSignature(
@@ -138,7 +136,14 @@ KNOWN_FRAMEWORK_SOS: frozenset[str] = frozenset(
         "libcocos.so",
         "libc++_shared.so",
         "libBugly.so",
+        "libBugly-rqd.so",
+        "libBugly_Native.so",
+        "libbuglyrqd.so",
+        "libxcrash.so",
+        "libxcrash_dumper.so",
+        "libmarsxlog.so",
         "libmmkv.so",
+        "libsqliteJni.so",
     }
 )
 
@@ -333,7 +338,7 @@ PACKER_SIGNATURES: dict[str, _PackerSig] = {
         ],
         dex_class_prefixes=["Lcom/netease/nis/wrapper/", "Lcom/nq/shield/"],
         cert_keywords=["netease"],
-        vmp_indicators=["libnesec_vmp.so"],
+        vmp_indicators=["libnesec_vmp.so", "libnesec.so"],
         dex2c_indicators=["libnesec_d2c.so"],
         version_hints=[
             ("libnesec_d2c.so", "v4 (dex2c)"),

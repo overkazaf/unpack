@@ -170,6 +170,9 @@ class FartExportResult:
         }
 
 
+_FART_HDR_PACK = struct.Struct("<III").pack
+
+
 class FartExporter:
     def export(self, dex_path: Path, output_dir: Path) -> FartExportResult:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -178,52 +181,53 @@ class FartExporter:
         txt_path = output_dir / f"{safe_stem}_fart.txt"
 
         dex = DexFile.parse(dex_path.read_bytes())
-        entries: list[FartBinEntry] = []
+        bin_buf = bytearray()
         txt_lines: list[str] = []
+        exported_count = 0
         skipped_nop = 0
         skipped_trunc = 0
+        pack_hdr = _FART_HDR_PACK
 
         for cdef in dex.class_defs:
-            if not cdef.class_data:
+            cdata = cdef.class_data
+            if not cdata:
                 continue
             class_name = dex.get_type_name(cdef.class_idx) or f"class_{cdef.class_idx}"
-            all_methods = cdef.class_data.direct_methods + cdef.class_data.virtual_methods
-            for method in all_methods:
-                ci = method.code_item
-                if not ci or ci.insns_size == 0:
-                    continue
-                if len(ci.insns) < ci.insns_size * 2:
-                    skipped_trunc += 1
-                    continue
-                if ci.is_nop_only:
-                    skipped_nop += 1
-                    continue
-                entry = FartBinEntry(
-                    method_idx=method.method_idx,
-                    code_off=method.code_off,
-                    insns_size=ci.insns_size,
-                    insns=ci.insns[: ci.insns_size * 2],
-                )
-                entries.append(entry)
+            for mlist in (cdata.direct_methods, cdata.virtual_methods):
+                for method in mlist:
+                    ci = method.code_item
+                    if not ci or ci.insns_size == 0:
+                        continue
+                    expected_bytes = ci.insns_size * 2
+                    if len(ci.insns) < expected_bytes:
+                        skipped_trunc += 1
+                        continue
+                    if ci.is_nop_only:
+                        skipped_nop += 1
+                        continue
 
-                _cls, resolved_name, proto = dex.get_method_signature(method.method_idx)
-                method_name = resolved_name or f"method_{method.method_idx}"
-                txt_lines.append(
-                    f"{class_name}->{method_name} "
-                    f"signature={proto} "
-                    f"method_idx={method.method_idx} "
-                    f"code_off=0x{method.code_off:x} "
-                    f"insns_size={ci.insns_size} "
-                    f"registers={ci.registers_size}"
-                )
+                    bin_buf.extend(pack_hdr(method.method_idx, method.code_off, ci.insns_size))
+                    bin_buf.extend(ci.insns[:expected_bytes])
+                    exported_count += 1
 
-        bin_path.write_bytes(b"".join(e.to_bytes() for e in entries))
+                    _cls, resolved_name, proto = dex.get_method_signature(method.method_idx)
+                    method_name = resolved_name or f"method_{method.method_idx}"
+                    txt_lines.append(
+                        f"{class_name}->{method_name} "
+                        f"signature={proto} "
+                        f"method_idx={method.method_idx} "
+                        f"code_off=0x{method.code_off:x} "
+                        f"insns_size={ci.insns_size} "
+                        f"registers={ci.registers_size}"
+                    )
+
+        bin_path.write_bytes(bytes(bin_buf))
         txt_path.write_text("\n".join(txt_lines) + ("\n" if txt_lines else ""), encoding="utf-8")
 
         return FartExportResult(
             bin_path=bin_path,
             txt_path=txt_path,
-            method_count=len(entries),
+            method_count=exported_count,
             skipped_nop_count=skipped_nop,
             skipped_truncated_count=skipped_trunc,
         )

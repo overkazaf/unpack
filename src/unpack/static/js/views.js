@@ -132,7 +132,7 @@
             <div class="dropzone" id="uploadDropzone" data-action="trigger-upload">
               <h3>${esc(t("samples.dropzone.title"))}</h3>
               <p>${esc(t("samples.dropzone.desc"))}</p>
-              <input type="file" id="studioFileInput" accept=".apk,.dex" multiple>
+              <input type="file" id="studioFileInput" accept=".apk,.apks,.xapk,.dex" multiple>
             </div>
           </div>
         </div>
@@ -198,10 +198,29 @@
     const isApk = sample.kind === "apk";
 
     const confPct = scan ? Math.round((Number(scan.confidence) || 0) * 100) : 0;
-    const riskScore = Number((insp && insp.risk_score) || (scan && scan.risk_score) || 0);
+    const packerScore =
+      scan && scan.risk_score !== undefined && scan.risk_score !== null
+        ? Math.max(0, Math.min(100, Math.round(Number(scan.risk_score) || 0)))
+        : sample.packer_risk_score !== undefined && sample.packer_risk_score !== null
+        ? Math.max(0, Math.min(100, Math.round(Number(sample.packer_risk_score) || 0)))
+        : null;
+    const staticScore = insp
+      ? Math.max(0, Math.min(100, Math.round(Number(insp.manifest_security_score ?? insp.risk_score ?? 0))))
+      : sample.static_risk_score !== undefined && sample.static_risk_score !== null
+      ? Math.max(0, Math.min(100, Math.round(Number(sample.static_risk_score) || 0)))
+      : null;
+    const staticGrade = String(
+      (insp && (insp.manifest_security_grade || insp.risk_grade)) || sample.static_risk_grade || "A"
+    );
+    const riskScore =
+      sample.risk_score !== undefined && sample.risk_score !== null
+        ? Math.max(0, Math.min(100, Math.round(Number(sample.risk_score) || 0)))
+        : Math.max(packerScore || 0, staticScore || 0);
     const sevClass = riskScore >= 70 ? "sev-danger" : riskScore >= 40 ? "sev-warn" : "sev-ok";
     const confTone = confPct >= 60 ? "ok" : confPct >= 25 ? "warn" : "muted";
+    const packerTone = (packerScore || 0) >= 70 ? "danger" : (packerScore || 0) >= 40 ? "warn" : "ok";
     const riskTone = riskScore >= 70 ? "danger" : riskScore >= 40 ? "warn" : "ok";
+    const staticTone = (staticScore || 0) >= 70 ? "danger" : (staticScore || 0) >= 40 ? "warn" : "ok";
 
     const breakdownRows =
       scan && scan.score_breakdown
@@ -257,7 +276,12 @@
 
     const pkgName = manifest.package || manifest.package_name || "";
     const appClass = (scan && scan.app_class) || manifest.application_class || "";
-    const recFlags = scan && Array.isArray(scan.recommended_flags) ? scan.recommended_flags.join(" ") : "";
+    const rawRecFlags = scan ? scan.recommended_flags || scan.recommended_args || [] : [];
+    const normFlagTokens =
+      scan && (scan.packer_name || (Array.isArray(rawRecFlags) && rawRecFlags.length))
+        ? UI.normalizeDumpCliFlags(scan.recommended_engine, rawRecFlags)
+        : [];
+    const recFlags = normFlagTokens.join(" ");
     const confTier = String((scan && scan.confidence_tier) || "").trim();
     const antiFrida = String((scan && scan.anti_frida_risk) || "").trim();
     const antiFridaTone =
@@ -270,8 +294,8 @@
         : []) || [];
     const nativeObfuscators = (scan && Array.isArray(scan.native_obfuscators) ? scan.native_obfuscators : []) || [];
     const cliCmd = isApk
-      ? scan && scan.packer_name && scan.recommended_engine
-        ? `unpack dump "${sample.name}" --engine ${scan.recommended_engine}${recFlags ? ` ${recFlags}` : ""}`
+      ? scan && scan.packer_name && (scan.recommended_engine || normFlagTokens.length)
+        ? UI.buildDumpCliCommand(sample.name, scan.recommended_engine, rawRecFlags)
         : `unpack scan "${sample.name}" --verbose && unpack inspect "${sample.name}"`
       : `unpack inspect "${sample.name}"`;
 
@@ -325,7 +349,8 @@
           </div>
           <div class="gauge-group">
             ${scan ? UI.ringGauge(confPct, t("overview.gauge.confidence"), confTone) : ""}
-            ${UI.ringGauge(riskScore, t("overview.gauge.risk"), riskTone)}
+            ${scan && packerScore !== null && insp && packerScore !== riskScore ? UI.ringGauge(packerScore, t("overview.gauge.packer_risk"), packerTone, `${packerScore}/100`) : ""}
+            ${UI.ringGauge(riskScore, t("overview.gauge.risk"), riskTone, `${riskScore}/100`)}
           </div>
         </div>
 
@@ -393,7 +418,7 @@
           <div class="panel">
             <div class="panel-head">
               <div class="panel-title">${esc(t("overview.manifest.title"))}</div>
-              ${UI.badge(t("overview.manifest.grade", { grade: insp.risk_grade || "A" }), riskTone)}
+              ${UI.badge(t("overview.manifest.grade_score", { grade: staticGrade, score: staticScore ?? 0 }), staticTone)}
             </div>
             <div class="panel-body">
               <div class="kv-list">
@@ -558,7 +583,11 @@
     if (!sample) return UI.requireSamplePrompt(t("nav.inspector"));
 
     const d = Store.dex;
-    const dexOptions = (d.list || [])
+    const sortedDexList = (d.list || []).slice();
+    if (UI.dexNaturalCompare) {
+      sortedDexList.sort((a, b) => UI.dexNaturalCompare(a.name, b.name));
+    }
+    const dexOptions = sortedDexList
       .map(
         (x) =>
           `<option value="${esc(x.name)}" ${x.name === d.selectedDex ? "selected" : ""}>${esc(x.name)} (${Number(x.classes || 0)} cls &middot; ${Number(x.size_kb || 0)} KB)</option>`

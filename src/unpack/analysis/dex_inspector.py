@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import re
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,8 @@ from unpack.repair.dex_parser import (
     DexFile,
     EncodedMethod,
     decode_access_flags,
+    iter_dex_from_apk,
+    natural_dex_sort_key,
 )
 from unpack.repair.verifier import DexVerifier
 
@@ -31,6 +34,7 @@ log = get_logger(__name__)
 
 _DEX_ENTRY_RE = re.compile(r"^classes\d*\.dex$")
 _MAX_APK_DEX_BYTES = 128 * 1024 * 1024
+_MAX_APK_TOTAL_DEX_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _descriptor_to_java(desc: str) -> str:
@@ -306,12 +310,31 @@ class DexInspector:
         return cls(data=dex_path.read_bytes(), name=dex_path.name)
 
     @classmethod
+    def iter_apk(
+        cls,
+        apk_path: Path,
+        *,
+        max_entry_bytes: int = _MAX_APK_DEX_BYTES,
+        max_total_bytes: int = _MAX_APK_TOTAL_DEX_BYTES,
+    ) -> Iterator[tuple[str, DexInspector]]:
+        """Stream ``(dex_name, DexInspector)`` in natural DEX order with O(1-DEX) memory."""
+        for dex_name, raw in iter_dex_from_apk(
+            apk_path,
+            max_entry_bytes=max_entry_bytes,
+            max_total_bytes=max_total_bytes,
+        ):
+            try:
+                yield dex_name, cls.from_bytes(raw, name=dex_name)
+            except Exception as exc:
+                log.debug("DexInspector.iter_apk skipping corrupt entry %s: %s", dex_name, exc)
+
+    @classmethod
     def from_apk(
         cls,
         apk_path: Path,
         *,
         max_entry_bytes: int = _MAX_APK_DEX_BYTES,
-        max_total_bytes: int = 512 * 1024 * 1024,
+        max_total_bytes: int = _MAX_APK_TOTAL_DEX_BYTES,
     ) -> dict[str, DexInspector]:
         inspectors: dict[str, DexInspector] = {}
         if not zipfile.is_zipfile(apk_path):
@@ -320,7 +343,7 @@ class DexInspector:
         with zipfile.ZipFile(apk_path, "r") as zf:
             dex_infos = sorted(
                 (i for i in zf.infolist() if _DEX_ENTRY_RE.match(i.filename)),
-                key=lambda i: i.filename,
+                key=lambda i: natural_dex_sort_key(i.filename),
             )
             for info in dex_infos:
                 remaining = max_total_bytes - total_read
@@ -351,21 +374,28 @@ class DexInspector:
             desc = self.dex.get_type_name(cdef.class_idx) or f"Lclass_{cdef.class_idx};"
             self._class_index[desc] = cdef
             self._class_index[_descriptor_to_java(desc)] = cdef
-            if cdef.class_data:
-                for m in cdef.class_data.direct_methods + cdef.class_data.virtual_methods:
+            cdata = cdef.class_data
+            if cdata:
+                for m in cdata.direct_methods:
+                    if m.access_flags & 0x0100:
+                        self._native_method_idxs.add(m.method_idx)
+                for m in cdata.virtual_methods:
                     if m.access_flags & 0x0100:
                         self._native_method_idxs.add(m.method_idx)
 
         if self._native_method_idxs:
+            max_bridge = self._vmp.MAX_NATIVE_BRIDGE_STUB_UNITS
             for cdef in self.dex.class_defs:
-                if not cdef.class_data:
+                cdata = cdef.class_data
+                if not cdata:
                     continue
-                for m in cdef.class_data.direct_methods + cdef.class_data.virtual_methods:
-                    ci = m.code_item
-                    if ci and 0 < ci.insns_size <= self._vmp.MAX_NATIVE_BRIDGE_STUB_UNITS:
-                        t_idx = self._vmp.first_invoke_target(ci.insns, ci.insns_size)
-                        if t_idx is not None and t_idx in self._native_method_idxs:
-                            self._native_fan_in[t_idx] = self._native_fan_in.get(t_idx, 0) + 1
+                for mlist in (cdata.direct_methods, cdata.virtual_methods):
+                    for m in mlist:
+                        ci = m.code_item
+                        if ci and 0 < ci.insns_size <= max_bridge:
+                            t_idx = self._vmp.first_invoke_target(ci.insns, ci.insns_size)
+                            if t_idx is not None and t_idx in self._native_method_idxs:
+                                self._native_fan_in[t_idx] = self._native_fan_in.get(t_idx, 0) + 1
 
     def _classify_method(self, method: EncodedMethod) -> tuple[str, str]:
         flags = method.access_flags
@@ -376,6 +406,10 @@ class DexInspector:
             if flags & 0x0400:
                 return "abstract", ""
             return "empty", ""
+
+        # Fast path: >16 code units starting with a non-NOP byte is guaranteed normal
+        if ci.insns_size > self._vmp.MAX_NATIVE_BRIDGE_STUB_UNITS and ci.insns and ci.insns[0] != 0:
+            return "normal", ""
 
         method_name = self.dex.get_method_name(method.method_idx) or ""
         target_cls: str | None = None
@@ -704,10 +738,8 @@ class DexInspector:
         if cat_filter == "all":
             cat_filter = ""
         hits: list[StringHit] = []
-        total_strings = min(self.dex.header.string_ids_size, 200_000)
 
-        for idx in range(total_strings):
-            val = self.dex.get_string(idx)
+        for idx, val in self.dex.iter_strings(limit=200_000):
             if not val:
                 continue
             finding = classify_ioc(val)
@@ -715,15 +747,16 @@ class DexInspector:
             ext_cat = finding.extended_category if finding else "plain"
             subcat = finding.subcategory if finding else ""
             sev = finding.severity if finding else "info"
+            display_val = finding.value if finding is not None else val[:512]
 
             if cat_filter and cat != cat_filter and ext_cat != cat_filter and subcat != cat_filter:
                 continue
-            if q and q not in val.lower():
+            if q and q not in display_val.lower() and q not in val.lower():
                 continue
             hits.append(
                 StringHit(
                     string_idx=idx,
-                    value=val[:512],
+                    value=display_val[:512],
                     category=cat,
                     subcategory=subcat,
                     severity=sev,

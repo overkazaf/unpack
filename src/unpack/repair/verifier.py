@@ -177,7 +177,7 @@ class DexVerifier:
                 checks.append(VerifyCheck(name="map_list", status="fail", detail=msg))
             else:
                 map_size = struct.unpack_from(f"{fmt}I", data, h.map_off)[0]
-                if map_size == 0 or map_size > 64 or h.map_off + 4 + map_size * 12 > len(data):
+                if map_size == 0 or map_size > 128 or h.map_off + 4 + map_size * 12 > len(data):
                     msg = f"corrupt map_list at {h.map_off:#x} (entries={map_size})"
                     issues.append(msg)
                     checks.append(VerifyCheck(name="map_list", status="fail", detail=msg))

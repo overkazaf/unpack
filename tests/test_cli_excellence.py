@@ -910,3 +910,157 @@ class TestWave2Synergy:
         assert res_fb.exit_code == EXIT_OK
         assert "offline" in res_fb.output
 
+
+class TestWave3SuperAppStreamingAndBundles:
+    def test_iter_dex_blobs_natural_ordering_and_generator_streaming(self, analyst_dex_bytes, tmp_path):
+        from unpack.cli.common import _MAX_TOTAL_DEX_BYTES, dex_natural_sort_key, iter_dex_blobs
+
+        # 2 GiB archive limit supports 54+ DEX super-apps (>512 MiB raw DEX)
+        assert _MAX_TOTAL_DEX_BYTES >= 2 * 1024 * 1024 * 1024
+
+        scrambled = ["classes10.dex", "classes2.dex", "classes.dex", "classes20.dex", "classes3.dex"]
+        assert sorted(scrambled, key=dex_natural_sort_key) == [
+            "classes.dex",
+            "classes2.dex",
+            "classes3.dex",
+            "classes10.dex",
+            "classes20.dex",
+        ]
+
+        multi_apk = tmp_path / "superapp.apk"
+        with zipfile.ZipFile(multi_apk, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("AndroidManifest.xml", b"manifest")
+            for name in scrambled:
+                zf.writestr(name, analyst_dex_bytes)
+
+        stream = iter_dex_blobs(multi_apk)
+        # Must be a true lazy iterator/generator, not a pre-materialized list
+        assert hasattr(stream, "__next__") and not isinstance(stream, list)
+        yielded_names = [name for name, _ in stream]
+        assert yielded_names == [
+            "classes.dex",
+            "classes2.dex",
+            "classes3.dex",
+            "classes10.dex",
+            "classes20.dex",
+        ]
+
+        # `unpack scan -v` renders DEX table in natural classes.dex, classes2.dex ... classes20.dex order
+        res_scan_v = runner.invoke(app, ["scan", str(multi_apk), "-v"])
+        assert res_scan_v.exit_code == EXIT_NO_PACKER
+        pos_1 = res_scan_v.stdout.index("classes.dex")
+        pos_2 = res_scan_v.stdout.index("classes2.dex")
+        pos_3 = res_scan_v.stdout.index("classes3.dex")
+        pos_10 = res_scan_v.stdout.index("classes10.dex")
+        pos_20 = res_scan_v.stdout.index("classes20.dex")
+        assert pos_1 < pos_2 < pos_3 < pos_10 < pos_20
+
+        # `unpack inspect` JSON and TUI also list embedded DEX files in natural order
+        res_insp_j = runner.invoke(app, ["inspect", str(multi_apk), "--json", "-"])
+        assert res_insp_j.exit_code == EXIT_OK
+        insp_dex_names = [d["name"] for d in json.loads(res_insp_j.stdout)["dex_files"]]
+        assert insp_dex_names == [
+            "classes.dex",
+            "classes2.dex",
+            "classes3.dex",
+            "classes10.dex",
+            "classes20.dex",
+        ]
+
+    def test_apks_and_xapk_split_bundles_work_across_ioc_vmp_xref_and_disasm(
+        self, analyst_dex_bytes, tmp_path
+    ):
+        base_buf = io.BytesIO()
+        with zipfile.ZipFile(base_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("AndroidManifest.xml", b"manifest")
+            zf.writestr("classes10.dex", analyst_dex_bytes)
+            zf.writestr("classes2.dex", analyst_dex_bytes)
+            zf.writestr("classes.dex", analyst_dex_bytes)
+
+        feat_buf = io.BytesIO()
+        with zipfile.ZipFile(feat_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("AndroidManifest.xml", b"manifest")
+            zf.writestr("classes.dex", analyst_dex_bytes)
+
+        for ext in (".apks", ".xapk"):
+            bundle_path = tmp_path / f"split_bundle{ext}"
+            with zipfile.ZipFile(bundle_path, "w", zipfile.ZIP_DEFLATED) as outer:
+                outer.writestr("splits/split_feature_pay.apk", feat_buf.getvalue())
+                outer.writestr("splits/base-master.apk", base_buf.getvalue())
+
+            # 1. `unpack vmp` streams all 4 DEX files from the split bundle
+            r_vmp = runner.invoke(app, ["vmp", str(bundle_path), "--json", "-"])
+            assert r_vmp.exit_code == EXIT_OK, r_vmp.output
+            vmp_d = json.loads(r_vmp.stdout)
+            assert vmp_d["total_methods"] == 12  # 3 methods * 4 DEX entries
+            assert [m["dex_file"] for m in vmp_d["vmp_methods"]] == [
+                "classes.dex",
+                "classes2.dex",
+                "classes10.dex",
+                "split_feature_pay__classes.dex",
+            ]
+
+            # 2. `unpack ioc` extracts clean indicators across the split bundle
+            r_ioc = runner.invoke(app, ["ioc", str(bundle_path), "--json", "-"])
+            assert r_ioc.exit_code == EXIT_OK, r_ioc.output
+            ioc_d = json.loads(r_ioc.stdout)
+            assert ioc_d["dex_count"] == 4
+            assert ioc_d["by_category"].get("secret", 0) >= 1
+
+            # 3. `unpack xref` & `unpack disasm` work seamlessly on `.apks` / `.xapk`
+            r_xref = runner.invoke(app, ["xref", str(bundle_path), "--json", "-"])
+            assert r_xref.exit_code == EXIT_OK, r_xref.output
+
+            r_dis = runner.invoke(
+                app,
+                ["disasm", str(bundle_path), "com.acme.app.Main::run", "--json", "-"],
+            )
+            assert r_dis.exit_code == EXIT_OK, r_dis.output
+            assert json.loads(r_dis.stdout)["dex_file"] == "classes.dex"
+
+    def test_ioc_propagates_clean_finding_value_and_pipeline_execute_omits_redundant_next_steps(
+        self, analyst_dex_bytes, tmp_path, monkeypatch
+    ):
+        from unpack.analysis import ioc as ioc_mod
+        from unpack.analysis.ioc import IocFinding
+
+        orig_classify = ioc_mod.classify_ioc
+
+        def _stub_classify(val: str):
+            if "http://c2.evil.example/gate" in val:
+                return IocFinding(
+                    value="http://c2.evil.example/gate",
+                    category="url",
+                    extended_category="url",
+                    subcategory="suspicious_endpoint",
+                    severity="high",
+                    confidence=0.95,
+                )
+            return orig_classify(val)
+
+        monkeypatch.setattr(ioc_mod, "classify_ioc", _stub_classify)
+        apk = _make_apk(tmp_path / "clean_pipe.apk", analyst_dex_bytes, packed=True)
+        r_ioc = runner.invoke(app, ["ioc", str(apk), "--json", "-"])
+        assert r_ioc.exit_code == EXIT_OK
+        urls = [it["value"] for it in json.loads(r_ioc.stdout)["items"] if it["category"] == "url"]
+        assert "http://c2.evil.example/gate" in urls
+
+        out_dir = tmp_path / "pipe_exec_out"
+        r_pipe = runner.invoke(
+            app,
+            [
+                "pipeline",
+                str(apk),
+                "--mode",
+                "offline",
+                "--no-devices",
+                "--execute",
+                "-o",
+                str(out_dir),
+            ],
+        )
+        assert r_pipe.exit_code == EXIT_OK, r_pipe.output
+        assert "Next steps:" not in r_pipe.stdout
+        assert "7/7" in r_pipe.stdout
+
+

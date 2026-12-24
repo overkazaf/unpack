@@ -1042,3 +1042,455 @@ def test_ioc_avoids_exposed_false_positive_for_xposed():
     assert classify_ioc("lsposed").category == "anti_analysis"
 
 
+# ===========================================================================
+# 7. Real-World 60,000+ String Commercial DEX IOC Precision & Extraction
+# ===========================================================================
+
+
+class TestCommercialIocPrecision60k:
+    @pytest.mark.parametrize(
+        "malformed_blob",
+        [
+            # Brotli static dictionary & HTML/CSS fragments lacking valid URL hosts
+            'japanesecodebasebutton">gamblingsuch as http://interested and http://familiar </span> top:1px',
+            "consistentlyare known asthe field of http://dictionaryperceptionpx;height:successful " * 20,
+            "http://get_sdk_version",
+            "http://127.0.0.1:",
+            "https://...",
+            "http://4.2.4.cn",
+            # Benign XML / DASH-IF / Android SDK documentation URIs
+            "http://javax.xml.XMLConstants/property/accessExternalDTD",
+            "http://dashif.org/guidelines/last-segment-number",
+            "https://developer.android.com/guide/topics/manifest/manifest-intro",
+            "http://g.co/dev/appcompat",
+            "http://ns.google.com/photos/1.0/camera/",
+        ],
+    )
+    def test_malformed_url_blobs_and_sdk_schemas_rejected(self, malformed_blob):
+        assert classify_ioc(malformed_blob) is None
+        assert categorize_string(malformed_blob, extended=True) == "plain"
+
+    def test_matched_substring_extracted_from_4kb_prose_html_and_custom_scheme_blobs(self):
+        # 4 KB embedded HTML/JSON template containing a real CDN URL
+        html_json_blob = (
+            '{"styles":[{"description":"' + ("prose words in 4KB template " * 160) + '",'
+            '"icon":"https://lf3-beecdn.bytetos.com/obj/ies-fe-bee/banner.gif","width":200}]}'
+        )
+        assert len(html_json_blob) > 4096
+        f_url = classify_ioc(html_json_blob)
+        assert f_url is not None
+        assert f_url.category == "url"
+        assert f_url.value == "https://lf3-beecdn.bytetos.com/obj/ies-fe-bee/banner.gif"
+
+        # LeakCanary multi-sentence prose paragraph ending with an issue tracker URL
+        prose = (
+            "Editor inserts a special span, which has a reference to the EditText. "
+            * 4
+            + "Tracked here: https://issuetracker.google.com/issues/123456."
+        )
+        f_prose = classify_ioc(prose)
+        assert f_prose is not None
+        assert f_prose.value == "https://issuetracker.google.com/issues/123456"
+
+        # Custom deep-link wrapper >160 chars embedding https:// surl
+        deeplink = (
+            "aweme://hunter_popup/?channel=im_commerce_reactlynx&bundle=popup/template.js"
+            "&dynamic=1&extra_flag=abcdef1234567890&surl=https://lf-dy.bytegecko.com/obj/template.js"
+        )
+        f_deep = classify_ioc(deeplink)
+        assert f_deep is not None
+        assert f_deep.value == "https://lf-dy.bytegecko.com/obj/template.js"
+
+        # Subdomain ".su" (suning.com / superqj.com) & loopback URL must NOT fire high C2 TLD
+        f_suning = classify_ioc("http://fpmcs.suning.com/api/v1")
+        assert f_suning is not None and f_suning.subcategory == "cleartext_url" and f_suning.severity == "medium"
+        f_loop = classify_ioc("http://127.0.0.1:6789/health")
+        assert f_loop is not None and f_loop.subcategory == "cleartext_url" and f_loop.severity == "medium"
+
+        # Raw public IP URL MUST fire suspicious_endpoint (high)
+        f_raw_ip = classify_ioc("http://101.231.114.222:1010/qrcGtwWeb-web/api/pay")
+        assert f_raw_ip is not None and f_raw_ip.subcategory == "suspicious_endpoint" and f_raw_ip.severity == "high"
+
+    @pytest.mark.parametrize(
+        "false_ip",
+        [
+            "2.4.20.2",
+            "4.0.77.1",
+            "1.0.0.3",
+            "1.0.0.3-thirdparty",
+            "1.4.32.15-alpha.5",
+            "26.6.0.23O770",
+            "25.7.0.1",
+            "18.1.2.1",
+            "22.3.0.5",
+            "22.9.0.92",
+            "SDK version: 22.3.0.5/release, native SDK version: ",
+            "VE-NLE: 22.9.0.92",
+            "0.0.0.0",
+            "0.1.2.3",
+            "127.0.0.1",
+            "127.0.1.1",
+            "169.254.169.254",
+            "255.255.255.0",
+            "255.255.255.255",
+        ],
+    )
+    def test_4_octet_sdk_versions_and_reserved_ips_rejected(self, false_ip):
+        assert classify_ioc(false_ip) is None
+
+    def test_real_c2_and_rfc1918_ipv4_endpoints_retained_and_extracted(self):
+        # Version-like small octets WITH explicit :port ARE real socket endpoints
+        f_port = classify_ioc("2.4.20.2:8080")
+        assert f_port is not None and f_port.category == "ip" and f_port.severity == "high"
+
+        # Public routable IPs & DNS
+        for pub in ("111.13.141.211:443", "45.33.32.156", "8.8.8.8", "114.114.114.114"):
+            f_pub = classify_ioc(pub)
+            assert f_pub is not None and f_pub.category == "ip" and f_pub.severity == "high"
+
+        # RFC1918 private intranet endpoints (including extraction from multi-line React Native prose)
+        for priv in ("10.0.2.2", "10.242.244.122:8080", "172.16.10.5", "192.168.1.100"):
+            f_priv = classify_ioc(priv)
+            assert f_priv is not None and f_priv.category == "ip" and f_priv.severity == "medium"
+
+        multiline_metro = (
+            "\n\nTry the following to fix the issue:\n"
+            "• Ensure Metro is running on 10.242.244.122:8080\n"
+            "• Reload the bundle\n"
+        )
+        f_metro = classify_ioc(multiline_metro)
+        assert f_metro is not None and f_metro.value == "10.242.244.122:8080"
+
+    @pytest.mark.parametrize(
+        "bad_domain",
+        [
+            "4.2.4.cn",
+            "1.0.2.top",
+            "3.14.cc",
+            "126.com",
+            "libshell.so",
+            "classes10.dex",
+            "base.apk",
+            "sdk.jar",
+            "icon.png",
+            "banner.webp",
+            "manifest.json",
+            "strings.xml",
+            "index.html",
+            "bundle.js",
+            "styles.css",
+            "MainActivity.kt",
+            "Application.java",
+            "native_bridge.cpp",
+        ],
+    )
+    def test_numeric_sld_domains_and_file_extensions_rejected(self, bad_domain):
+        assert classify_ioc(bad_domain) is None
+
+    def test_valid_domains_and_secret_false_positive_immunity(self):
+        for dom in ("zijieapi.com", "ad.zijieapi.com", "id6.me"):
+            f_dom = classify_ioc(dom)
+            assert f_dom is not None and f_dom.extended_category == "domain" and f_dom.severity == "low"
+
+        # Case-insensitive Base64 "AKIA", method-name "Zaizai" ("AIza"), log tags, & bare PEM delimiters rejected
+        for false_secret in (
+            "CAQdCQQXRToKVAEEHwA6AFQWBBAKIAEVFxhTASsdVAEIAUU=",
+            "OpenZaizaiChatPermissionPanelRouter-bindGagasAvatar",
+            "OpenZaiZaiSessionInteract_updateOpenZaiZaiToSessionList",
+            "doOnNewToken:transactionId = ",
+            "onScreenshotToken: currentActivity: ",
+            "updateCommonData() on call; mInitToken = mInitToken ",
+            "initSecret: pkRivalRoom is secret",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN RSA PRIVATE KEY-----",
+        ):
+            assert classify_ioc(false_secret) is None, f"Unexpected FP on {false_secret!r}"
+
+        # Genuine PEM private key with body & genuine URL link_token MUST fire
+        real_pem = (
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB"
+        )
+        f_pem = classify_ioc(real_pem)
+        assert f_pem is not None and f_pem.subcategory == "private_key" and f_pem.severity == "critical"
+
+        f_tok = classify_ioc(
+            "https://applink.larkoffice.com/client/chat?link_token=db3he279-8046-4029-95fb-accfb47c19ee"
+        )
+        assert f_tok is not None and f_tok.category == "secret"
+
+    def test_dex_inspector_and_xref_summary_propagate_clean_extracted_ioc_values(self):
+        long_prose_url = (
+            "LeakCanary description " * 20 + "See https://api.evil-c2.xyz/gate."
+        )
+        insns = bytes([0x1A, 0x00, 3, 0, 0x0E, 0x00])  # const-string v0, str@3; return-void
+        dex_bytes = _build_custom_dex(
+            strings=["Lcom/demo/A;", "V", "run", long_prose_url],
+            types=[0, 1],
+            protos=[(1, 1, [])],
+            fields=[],
+            methods=[(0, 0, 2)],
+            classes=[(0, [(0, 0x0009, insns)])],
+        )
+
+        insp = DexInspector.from_bytes(dex_bytes)
+        hits = insp.search_strings(category="url")
+        assert len(hits) == 1
+        assert hits[0].value == "https://api.evil-c2.xyz/gate"
+
+        xref_summary = XrefBuilder().build(dex_bytes).summary()
+        assert xref_summary["iocs"]["urls"][0]["value"] == "https://api.evil-c2.xyz/gate"
+
+
+# ===========================================================================
+# 8. Multi-DEX Natural Sort Ordering, O(1-DEX) Streaming & Split .apks Support
+# ===========================================================================
+
+
+class TestMultiDexStreamingAndNaturalOrder:
+    def test_natural_dex_ordering_across_inspector_reassemble_repacker_and_split_apks(
+        self, tmp_path
+    ):
+        from unpack.repair.dex_parser import iter_dex_from_apk, natural_dex_sort_key
+
+        expected_order = ["classes.dex"] + [f"classes{i}.dex" for i in range(2, 13)]
+        scrambled = [
+            "classes10.dex",
+            "classes2.dex",
+            "classes12.dex",
+            "classes.dex",
+            "classes11.dex",
+            "classes3.dex",
+            "classes9.dex",
+            "classes4.dex",
+            "classes8.dex",
+            "classes5.dex",
+            "classes7.dex",
+            "classes6.dex",
+        ]
+        assert sorted(scrambled, key=natural_dex_sort_key) == expected_order
+
+        # Build 12 distinct DEX files in scrambled ZIP insertion order
+        dex_by_idx: dict[int, bytes] = {}
+        for idx in range(1, 13):
+            cls_desc = f"Lcom/multi/DexClass{idx};"
+            dex_by_idx[idx] = _build_custom_dex(
+                strings=[cls_desc, "V", "ping", f"str_val_{idx}\x00tail"],
+                types=[0, 1],
+                protos=[(1, 1, [])],
+                fields=[],
+                methods=[(0, 0, 2)],
+                classes=[(0, [(0, 0x0009, bytes([0x0E, 0x00]))])],
+            )
+
+        apk_path = tmp_path / "scrambled_12dex.apk"
+        with zipfile.ZipFile(apk_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("AndroidManifest.xml", b"MANIFEST")
+            for name in scrambled:
+                num = 1 if name == "classes.dex" else int(name[7:-4])
+                zf.writestr(name, dex_by_idx[num])
+
+        # 1. iter_dex_from_apk streams in strict natural order
+        streamed = list(iter_dex_from_apk(apk_path))
+        assert [n for n, _ in streamed] == expected_order
+
+        # 2. DexInspector.from_apk & DexInspector.iter_apk preserve natural order
+        assert list(DexInspector.from_apk(apk_path).keys()) == expected_order
+        assert [n for n, _ in DexInspector.iter_apk(apk_path)] == expected_order
+
+        # 3. DexClassLister.list_from_apk preserves natural order and exact class mapping
+        listed = DexClassLister().list_from_apk(apk_path)
+        assert list(listed.keys()) == expected_order
+        assert listed["classes2.dex"] == ["Lcom/multi/DexClass2;"]
+        assert listed["classes10.dex"] == ["Lcom/multi/DexClass10;"]
+
+        # 4. Repacker natural ordering for both classes*.dex and numbered dump_*.dex files
+        dump_dir = tmp_path / "dumps"
+        dump_dir.mkdir()
+        for idx in (10, 2, 1):
+            (dump_dir / f"dump_{idx}.dex").write_bytes(dex_by_idx[idx])
+        rep_res = Repacker().repack(apk_path, dump_dir, tmp_path / "repacked")
+        assert rep_res.success is True and rep_res.output_path is not None
+        repacked_classes = DexClassLister().list_from_apk(rep_res.output_path)
+        assert list(repacked_classes.keys()) == ["classes.dex", "classes2.dex", "classes3.dex"]
+        assert repacked_classes["classes.dex"] == ["Lcom/multi/DexClass1;"]
+        assert repacked_classes["classes2.dex"] == ["Lcom/multi/DexClass2;"]
+        assert repacked_classes["classes3.dex"] == ["Lcom/multi/DexClass10;"]
+
+        # 5. Split .apks bundle transparent streaming support
+        split_bundle = tmp_path / "bundle.apks"
+        with zipfile.ZipFile(split_bundle, "w") as zf:
+            zf.writestr("split_config.arm64_v8a.apk", b"PK\x05\x06" + b"\x00" * 18)
+            zf.writestr("base.apk", apk_path.read_bytes())
+        assert [n for n, _ in iter_dex_from_apk(split_bundle)] == expected_order
+
+        # 6. Header-only iter_strings_from_bytes matches get_string (including MUTF-8 \xc0\x80 NUL)
+        mutf8_dex = bytearray(dex_by_idx[1])
+        parsed1 = DexFile.parse(bytes(mutf8_dex))
+        fast_strings = [s for _, s in DexFile.iter_strings_from_bytes(bytes(mutf8_dex))]
+        cached_strings = [parsed1.get_string(i) for i in range(parsed1.header.string_ids_size)]
+        assert fast_strings == cached_strings
+
+
+# ===========================================================================
+# 9. Field-Discovered VMP Getter Desync & Native ELF C++ Itanium Immunity
+# ===========================================================================
+
+
+class TestFieldDiscoveredVmpAndElfPrecision:
+    def test_vmp_detector_does_not_desync_on_3unit_getters_with_invoke_opcode_in_field_idx(self):
+        # Build 260 fields so field_idx=0x0071 (113, low byte 0x71 == invoke-static!) exists
+        strings = ["Lcom/clean/Model;", "Ljava/lang/Object;", "V", "getKey"] + [
+            f"f{i}" for i in range(120)
+        ]
+        types = [0, 1, 2]
+        protos = [(2, 1, [])]
+        fields = [(0, 1, 4 + i) for i in range(120)]
+        methods = [(0, 0, 3)]
+        # iget-object v0, v1, field@0x0071 (4 bytes: 54 10 71 00) + return-object v0 (2 bytes: 11 00)
+        getter_code = bytes([0x54, 0x10, 0x71, 0x00, 0x11, 0x00])
+        dex_bytes = _build_custom_dex(
+            strings=strings,
+            types=types,
+            protos=protos,
+            fields=fields,
+            methods=methods,
+            classes=[(0, [(0, 0x0001, getter_code)])],
+        )
+
+        rep = VmpDetector().analyze_dex(dex_bytes)
+        assert rep.vmp_count == 0
+        assert rep.normal_count == 1
+        assert DexInspector.from_bytes(dex_bytes).summary().vmp_stub_count == 0
+
+    def test_native_analyzer_ignores_itanium_rvmpv_javavmp_sqlite_vmprintf_and_convert_java2c(self):
+        def _build_sym_elf64(symbols: list[str]) -> bytes:
+            shstr = b"\x00.shstrtab\x00.dynstr\x00.dynsym\x00"
+            dynstr = bytearray(b"\x00")
+            sym_offs: list[int] = []
+            for s in symbols:
+                sym_offs.append(len(dynstr))
+                dynstr += s.encode("utf-8") + b"\x00"
+            dynsym = bytearray(24)
+            for off in sym_offs:
+                dynsym += struct.pack("<IBBHQQ", off, 0x12, 0, 1, 0x1000, 16)
+            shstr_off = 64
+            dynstr_off = shstr_off + len(shstr)
+            dynsym_off = dynstr_off + len(dynstr)
+            sh_off = dynsym_off + len(dynsym)
+            sections = b"".join(
+                [
+                    struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                    struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0),
+                    struct.pack("<IIQQQQIIQQ", 11, 3, 2, 0, dynstr_off, len(dynstr), 0, 0, 1, 0),
+                    struct.pack("<IIQQQQIIQQ", 19, 11, 2, 0, dynsym_off, len(dynsym), 2, 0, 8, 24),
+                ]
+            )
+            ehdr = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + struct.pack(
+                "<HHIQQQIHHHHHH", 3, 183, 1, 0, 0, sh_off, 0, 64, 0, 0, 64, 4, 1
+            )
+            return bytes(ehdr + shstr + dynstr + dynsym + sections)
+
+        clean_ndk_elf = _build_sym_elf64(
+            [
+                "_ZNSt6__ndk111__call_onceERVmPvPFvS2_E",
+                "_Z16av_j4a_SetJavaVMP7_JavaVM",
+                "_ZN4csmx3JVM10InitializeEP7_JavaVMP8_jobject",
+                "_ZN5folly4hash12SpookyHashV25ShortEPKvmPmS4_",
+                "sqlite3_vmprintf",
+                "sqlite3VMPrintf",
+                "ConvertJava2CMobileDeviceInfos",
+                "ConvertJava2CPlayList",
+            ]
+        )
+        clean_info = NativeAnalyzer().analyze_bytes(clean_ndk_elf, name="libclean_ndk.so")
+        assert clean_info.vmp_indicators == []
+        assert clean_info.dex2c_indicators == []
+
+        packed_elf = _build_sym_elf64(
+            [
+                "vmp_interpret_entry",
+                "_Z7run_vmpv",
+                "JNI_VMP_Init",
+                "dex2c_bridge",
+                "java2c_init",
+            ]
+        )
+        packed_info = NativeAnalyzer().analyze_bytes(packed_elf, name="libpacked.so")
+        assert set(packed_info.vmp_indicators) == {
+            "JNI_VMP_Init",
+            "_Z7run_vmpv",
+            "vmp_interpret_entry",
+        }
+        assert set(packed_info.dex2c_indicators) == {"dex2c_bridge", "java2c_init"}
+
+
+# ===========================================================================
+# 10. Full repair -> verify -> repack -> export -f fart Integrity Cycle
+# ===========================================================================
+
+
+class TestFullRepairVerifyRepackFartLifecycle:
+    def test_repair_preserves_non_0x70_data_off_and_survives_verify_repack_fart_cycle(
+        self, tmp_path
+    ):
+        real_insns = (
+            bytes([0x13, 0x00, 0x2A, 0x00])
+            + bytes([0xD8, 0x01, 0x00, 0x05])
+            + bytes([0x0E, 0x00])
+        )
+        dex_bytes = bytearray(
+            _build_custom_dex(
+                strings=["Lcom/real/App;", "V", "work"],
+                types=[0, 1],
+                protos=[(1, 1, [])],
+                fields=[],
+                methods=[(0, 0, 2)],
+                classes=[(0, [(0, 0x0009, real_insns)])],
+                magic=DEX_MAGIC_038,
+            )
+        )
+        # Set non-0x70 data_off (e.g. 0x80) and corrupt file_size + data_size + checksum + signature
+        non_trivial_data_off = 0x80
+        struct.pack_into("<I", dex_bytes, 108, non_trivial_data_off)
+        struct.pack_into("<I", dex_bytes, 104, len(dex_bytes) + 4096)  # oversized data_size!
+        struct.pack_into("<I", dex_bytes, 32, len(dex_bytes) + 4096)   # mismatched file_size!
+        struct.pack_into("<I", dex_bytes, 8, 0xCAFEBABE)
+
+        corrupt_dex = tmp_path / "classes.dex"
+        corrupt_dex.write_bytes(bytes(dex_bytes))
+
+        # 1. Repair & verify
+        diff = DexRepairPipeline().repair_with_diff(corrupt_dex)
+        assert diff.repair.success is True and diff.repair.output_path is not None
+        assert diff.after.valid is True
+        assert diff.after.health_score == 100.0
+        repaired_hdr = DexFile.parse(diff.repair.output_path.read_bytes()).header
+        assert repaired_hdr.data_off == non_trivial_data_off
+        assert repaired_hdr.data_size == len(dex_bytes) - non_trivial_data_off
+
+        # 2. Repack into APK
+        orig_apk = tmp_path / "orig.apk"
+        with zipfile.ZipFile(orig_apk, "w") as zf:
+            zf.writestr("AndroidManifest.xml", b"MANIFEST")
+            zf.writestr("resources.arsc", b"ARSC_DATA_1234")
+            zf.writestr("classes.dex", b"STUB")
+        dex_dir = tmp_path / "repaired_dir"
+        dex_dir.mkdir()
+        (dex_dir / "classes.dex").write_bytes(diff.repair.output_path.read_bytes())
+
+        rep = Repacker().repack(orig_apk, dex_dir, tmp_path / "out_apk")
+        assert rep.success is True and rep.output_path is not None
+        with zipfile.ZipFile(rep.output_path) as zf:
+            repacked_dex = zf.read("classes.dex")
+        assert DexVerifier().verify_bytes(repacked_dex).valid is True
+
+        # 3. Export to FART .bin/.txt and round-trip binary entries
+        fart_res = FartExporter().export(dex_dir / "classes.dex", tmp_path / "fart_out")
+        assert fart_res.method_count == 1
+        fart_entries = FartBinEntry.iter_entries(fart_res.bin_path.read_bytes())
+        assert len(fart_entries) == 1
+        assert fart_entries[0].insns == real_insns
+
+
+

@@ -57,7 +57,10 @@ def build_pipeline_plan(
 
     eff = resolve_lang(lang) if lang is not None else get_lang()
 
-    # 1. Static scan & archive probe
+    # 1. Static scan & archive probe (including .apks / .xapk split bundles)
+    from unpack.utils.apk import resolve_apk_bundle
+    from unpack.utils.fs import ZipSafetyError
+
     apk_valid = False
     apk_size = 0
     dex_entries = 0
@@ -66,12 +69,21 @@ def build_pipeline_plan(
     if apk.exists() and apk.is_file():
         apk_size = apk.stat().st_size
         try:
-            with zipfile.ZipFile(apk, "r") as zf:
-                names = zf.namelist()
-                apk_valid = True
-                dex_entries = sum(1 for n in names if n.endswith(".dex") and "/" not in n)
-                so_entries = sum(1 for n in names if n.startswith("lib/") and n.endswith(".so"))
-        except zipfile.BadZipFile:
+            with resolve_apk_bundle(apk) as bundle:
+                seen_dex: set[str] = set()
+                seen_so: set[str] = set()
+                for member_apk in bundle.all_apks:
+                    with zipfile.ZipFile(member_apk, "r") as zf:
+                        names = zf.namelist()
+                        apk_valid = True
+                        for n in names:
+                            if n.endswith(".dex") and "/" not in n:
+                                seen_dex.add(n)
+                            elif n.startswith("lib/") and n.endswith(".so"):
+                                seen_so.add(n)
+                dex_entries = len(seen_dex)
+                so_entries = len(seen_so)
+        except (zipfile.BadZipFile, ZipSafetyError, OSError):
             apk_valid = False
 
     if apk_valid:
@@ -90,6 +102,12 @@ def build_pipeline_plan(
     confidence = float(getattr(scan_result, "confidence", 0.0) or 0.0) if scan_result else 0.0
     prot_obj = getattr(scan_result, "protection_level", None) if scan_result else None
     prot_level = getattr(prot_obj, "value", str(prot_obj or "none")) if prot_obj else "none"
+    matched_sigs = [str(s) for s in (getattr(scan_result, "matched_signatures", None) or [])] if scan_result else []
+    if packer_name and 0.0 < confidence < 0.10 and matched_sigs and all(s.startswith("cert_keyword:") for s in matched_sigs):
+        packer_name = None
+        packer_version = None
+        confidence = 0.0
+        prot_level = "none"
 
     # 3. Resolve mode & recommendations from PackerScanner intelligence
     norm_mode = (mode or "auto").strip().lower()
@@ -571,211 +589,20 @@ def run_offline_pipeline(
     """
     from unpack.analysis.vmp import VmpDetector
     from unpack.core.inspector import ApkInspector
-    from unpack.core.reporter import Reporter, ReportGenerator
+    from unpack.core.reporter import Reporter, ReportGenerator, render_json
+    from unpack.core.reporting.quality import fast_verify_dex_bytes
     from unpack.core.scanner import PackerScanner
     from unpack.repair.dex_repair import DexRepairPipeline
     from unpack.repair.verifier import DexVerifier
+    from unpack.utils.apk import natural_dex_sort_key, resolve_apk_bundle
+    from unpack.utils.fs import ZipSafetyError
 
     output.mkdir(parents=True, exist_ok=True)
-    total_steps = 6 + (1 if repack else 0)
+    total_steps = 7 + (1 if repack else 0)
     step = 0
 
-    # 1. Scan
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "scan",
-            "title": t("pipe.stage.scan.title", lang),
-            "detail": apk.name,
-        },
-    )
-    scan_res = PackerScanner().scan(apk, verbose=True)
-    _emit(on_event, "scan_done", {"scan": scan_res, "apk": apk})
-
-    # 2. Static APK Inspection
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "inspect",
-            "title": t("pipe.stage.inspect.title", lang),
-            "detail": apk.name,
-        },
-    )
-    inspect_data = ApkInspector().inspect(apk).to_dict()
-    _emit(on_event, "inspect_done", {"inspect": inspect_data})
-
-    # 3. Extract embedded DEX files (guarded against zip-slip & zip-bombs)
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "extract_dex",
-            "title": t("pipe.stage.extract_dex.title", lang),
-            "detail": None,
-        },
-    )
-    extracted: list[Path] = []
-    out_resolved = output.resolve()
-    total_extracted_bytes = 0
-    max_total_bytes = _MAX_OFFLINE_DEX_BYTES * 2
-    with zipfile.ZipFile(apk, "r") as zf:
-        for info in zf.infolist():
-            fname = info.filename
-            if (
-                fname.endswith(".dex")
-                and "/" not in fname
-                and "\\" not in fname
-                and info.file_size <= _MAX_OFFLINE_DEX_BYTES
-            ):
-                safe_base = Path(fname).name
-                if safe_base in ("", ".", ".."):
-                    continue
-                dest = (output / safe_base).resolve()
-                if dest.parent != out_resolved:
-                    continue
-                remaining_budget = min(_MAX_OFFLINE_DEX_BYTES, max_total_bytes - total_extracted_bytes)
-                if remaining_budget <= 0:
-                    break
-                try:
-                    with zf.open(info, "r") as fp:
-                        payload = fp.read(remaining_budget + 1)
-                except (OSError, RuntimeError, zipfile.BadZipFile):
-                    continue
-                if len(payload) > remaining_budget:
-                    continue
-                total_extracted_bytes += len(payload)
-                dest.write_bytes(payload)
-                extracted.append(dest)
-    _emit(on_event, "extract_done", {"extracted": extracted})
-
-    # 4. Repair & Verify
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "repair",
-            "title": t("pipe.stage.repair.title", lang),
-            "detail": None,
-        },
-    )
-    repair_dicts: list[dict[str, Any]] = []
-    verify_list: list[dict[str, Any]] = []
-    if extracted and not skip_repair:
-        rp = DexRepairPipeline()
-        for p in extracted:
-            try:
-                rr = rp.repair(p)
-                repair_dicts.append(
-                    {
-                        "file": p.name,
-                        "success": rr.success,
-                        "actions": rr.actions,
-                        "nop_methods": rr.nop_method_count,
-                        "output": str(rr.output_path) if rr.output_path else None,
-                    }
-                )
-            except Exception as exc:
-                repair_dicts.append(
-                    {
-                        "file": p.name,
-                        "success": False,
-                        "actions": [f"repair skipped ({exc})"],
-                        "nop_methods": 0,
-                        "output": None,
-                    }
-                )
-        _emit(on_event, "repair_done", {"repair_results": repair_dicts})
-
-    verifier = DexVerifier()
-    for p in extracted:
-        vr = verifier.verify(p)
-        verify_list.append({"file": p.name, "valid": vr.valid, "issues": vr.issues, "stats": vr.stats})
-    if verify_list:
-        _emit(on_event, "verify_done", {"verify_results": verify_list})
-
-    # 5. VMP & Quality
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "vmp",
-            "title": t("pipe.stage.vmp.title", lang),
-            "detail": None,
-        },
-    )
-    reporter = Reporter()
-    quality_report = reporter.evaluate(output, scan_res) if extracted else None
-    vmp_data: dict[str, Any] | None = None
-    if extracted:
-        det = VmpDetector()
-        tot = norm = nops = vmps = 0
-        v_methods: list[dict[str, Any]] = []
-        c_graph: list[dict[str, Any]] = []
-        per_dex: list[dict[str, Any]] = []
-        for p in extracted:
-            try:
-                vr_vmp = det.analyze_dex(p.read_bytes())
-            except Exception:
-                per_dex.append({"file": p.name, "normal": 0, "nop": 0, "vmp": 0})
-                continue
-            tot += vr_vmp.total_methods
-            norm += vr_vmp.normal_count
-            nops += vr_vmp.nop_count
-            vmps += vr_vmp.vmp_count
-            v_methods.extend({**m, "dex_file": p.name} for m in vr_vmp.vmp_methods)
-            c_graph.extend({**c, "dex_file": p.name} for c in vr_vmp.call_graph)
-            per_dex.append(
-                {
-                    "file": p.name,
-                    "normal": vr_vmp.normal_count,
-                    "nop": vr_vmp.nop_count,
-                    "vmp": vr_vmp.vmp_count,
-                }
-            )
-        vmp_data = {
-            "total_methods": tot,
-            "normal_count": norm,
-            "nop_count": nops,
-            "vmp_count": vmps,
-            "vmp_methods": v_methods,
-            "call_graph": c_graph,
-        }
-        _emit(
-            on_event,
-            "vmp_done",
-            {
-                "per_dex": per_dex,
-                "vmp": vmp_data,
-                "vmp_methods": v_methods,
-                "quality": quality_report,
-            },
-        )
-        if quality_report is not None:
-            (output / "report.json").write_text(
-                json.dumps(quality_report.to_dict(), indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-
-    # Optional Repack
-    repacked_path: Path | None = None
-    if repack and extracted:
+    with resolve_apk_bundle(apk) as bundle:
+        # 1. Scan
         step += 1
         _emit(
             on_event,
@@ -783,54 +610,326 @@ def run_offline_pipeline(
             {
                 "step": step,
                 "total_steps": total_steps,
-                "stage": "repack",
-                "title": t("pipe.stage.repack.title", lang),
+                "stage": "scan",
+                "title": t("pipe.stage.scan.title", lang),
+                "detail": apk.name,
+            },
+        )
+        scan_res = PackerScanner().scan(apk, verbose=True)
+        _emit(on_event, "scan_done", {"scan": scan_res, "apk": apk})
+
+        # 2. Static APK Inspection (fusing scan_res for unified composite risk & zero re-scan)
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "inspect",
+                "title": t("pipe.stage.inspect.title", lang),
+                "detail": apk.name,
+            },
+        )
+        inspect_data = ApkInspector().inspect(apk, scan_result=scan_res).to_dict()
+        _emit(on_event, "inspect_done", {"inspect": inspect_data})
+
+        # 3. Extract embedded DEX files in natural DEX order (guarded against zip-slip & zip-bombs)
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "extract_dex",
+                "title": t("pipe.stage.extract_dex.title", lang),
                 "detail": None,
             },
         )
-        from unpack.repack.repacker import Repacker
+        extracted: list[Path] = []
+        out_resolved = output.resolve()
+        total_extracted_bytes = 0
+        # 16x per-entry cap (4 GiB in production for 54+ DEX super-apps; 64 KiB when monkeypatched in bomb tests)
+        max_total_bytes = _MAX_OFFLINE_DEX_BYTES * 16
+        seen_dex_names: set[str] = set()
 
-        rep_res = Repacker().repack(apk, output, output / "repacked")
-        if rep_res.success:
-            repacked_path = rep_res.output_path
-        _emit(on_event, "repack_done", {"repacked_path": repacked_path, "result": rep_res})
+        for member_apk in bundle.all_apks:
+            try:
+                zf_cm = zipfile.ZipFile(member_apk, "r")
+            except (zipfile.BadZipFile, OSError):
+                continue
+            with zf_cm as zf:
+                dex_infos = [
+                    info
+                    for info in zf.infolist()
+                    if info.filename.endswith(".dex")
+                    and "/" not in info.filename
+                    and "\\" not in info.filename
+                    and info.file_size <= _MAX_OFFLINE_DEX_BYTES
+                ]
+                dex_infos.sort(key=lambda inf: natural_dex_sort_key(inf.filename))
+                for info in dex_infos:
+                    safe_base = Path(info.filename).name
+                    if safe_base in ("", ".", "..") or safe_base in seen_dex_names:
+                        continue
+                    dest = (output / safe_base).resolve()
+                    if dest.parent != out_resolved:
+                        continue
+                    remaining_budget = min(_MAX_OFFLINE_DEX_BYTES, max_total_bytes - total_extracted_bytes)
+                    if remaining_budget <= 0:
+                        break
+                    try:
+                        with zf.open(info, "r") as fp:
+                            payload = fp.read(remaining_budget + 1)
+                    except (OSError, RuntimeError, zipfile.BadZipFile, ZipSafetyError):
+                        continue
+                    if len(payload) > remaining_budget:
+                        continue
+                    seen_dex_names.add(safe_base)
+                    total_extracted_bytes += len(payload)
+                    dest.write_bytes(payload)
+                    extracted.append(dest)
 
-    # 6. Commercial Audit Report
-    step += 1
-    _emit(
-        on_event,
-        "stage_start",
-        {
-            "step": step,
-            "total_steps": total_steps,
-            "stage": "report",
-            "title": t("pipe.stage.report.title", lang),
-            "detail": None,
-        },
-    )
-    audit = reporter.build_audit_report(
-        apk,
-        scan=scan_res,
-        inspect=inspect_data,
-        quality=quality_report,
-        verify_results=verify_list,
-        repair_results=repair_dicts,
-        vmp=vmp_data,
-        lang=lang,
-    )
-    html_dest = report_html or (output / "audit_report.html")
-    html_dest.parent.mkdir(parents=True, exist_ok=True)
-    html_dest.write_text(ReportGenerator.render(audit, "html", lang=lang), encoding="utf-8")
-    _emit(on_event, "report_done", {"audit": audit, "report_html": html_dest, "apk": apk})
+        extracted.sort(key=lambda p: natural_dex_sort_key(p.name))
+        _emit(on_event, "extract_done", {"extracted": extracted})
+
+        # 4. Repair (in-place on extracted workspace copies ONLY when structural repair is needed,
+        # preventing duplicate *_repaired.dex files from double-counting in QualityReport & Repacker)
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "repair",
+                "title": t("pipe.stage.repair.title", lang),
+                "detail": None,
+            },
+        )
+        repair_dicts: list[dict[str, Any]] = []
+        fast_verify_cache: dict[str, dict[str, Any]] = {}
+        for p in extracted:
+            try:
+                fast_verify_cache[p.name] = fast_verify_dex_bytes(p.read_bytes())
+            except OSError:
+                fast_verify_cache[p.name] = {
+                    "valid": False,
+                    "needs_structural_repair": True,
+                    "issues": ["unreadable DEX"],
+                    "stats": {},
+                }
+
+        if extracted and not skip_repair:
+            rp = DexRepairPipeline()
+            for p in extracted:
+                fv = fast_verify_cache.get(p.name) or {}
+                if not fv.get("needs_structural_repair", True):
+                    nop_m = int((fv.get("stats") or {}).get("nop_only_methods", 0))
+                    acts = (
+                        [f"warning: {nop_m} NOP-only methods (still encrypted)"]
+                        if nop_m > 0
+                        else ["no repairs needed"]
+                    )
+                    repair_dicts.append(
+                        {
+                            "file": p.name,
+                            "success": True,
+                            "actions": acts,
+                            "nop_methods": nop_m,
+                            "output": str(p),
+                        }
+                    )
+                    continue
+                try:
+                    rr = rp.repair(p, in_place=True)
+                    repair_dicts.append(
+                        {
+                            "file": p.name,
+                            "success": rr.success,
+                            "actions": rr.actions,
+                            "nop_methods": rr.nop_method_count,
+                            "output": str(rr.output_path) if rr.output_path else None,
+                        }
+                    )
+                    if rr.success:
+                        fast_verify_cache[p.name] = fast_verify_dex_bytes(p.read_bytes())
+                except Exception as exc:
+                    repair_dicts.append(
+                        {
+                            "file": p.name,
+                            "success": False,
+                            "actions": [f"repair skipped ({exc})"],
+                            "nop_methods": 0,
+                            "output": None,
+                        }
+                    )
+            _emit(on_event, "repair_done", {"repair_results": repair_dicts})
+
+        # 5. Verify
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "verify",
+                "title": t("pipe.stage.verify.title", lang),
+                "detail": None,
+            },
+        )
+        verify_list: list[dict[str, Any]] = []
+        verifier: DexVerifier | None = None
+        for p in extracted:
+            fv = fast_verify_cache.get(p.name)
+            if fv is not None and not fv.get("needs_structural_repair", True):
+                verify_list.append(
+                    {
+                        "file": p.name,
+                        "valid": bool(fv["valid"]),
+                        "issues": list(fv["issues"]),
+                        "stats": dict(fv["stats"]),
+                    }
+                )
+            else:
+                if verifier is None:
+                    verifier = DexVerifier()
+                vr = verifier.verify(p)
+                verify_list.append({"file": p.name, "valid": vr.valid, "issues": vr.issues, "stats": vr.stats})
+        if verify_list:
+            _emit(on_event, "verify_done", {"verify_results": verify_list})
+
+        # 6. VMP & Quality
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "vmp",
+                "title": t("pipe.stage.vmp.title", lang),
+                "detail": None,
+            },
+        )
+        reporter = Reporter()
+        quality_report = reporter.evaluate(output, scan_res) if extracted else None
+        vmp_data: dict[str, Any] | None = None
+        if extracted:
+            det = VmpDetector()
+            tot = norm = nops = vmps = 0
+            v_methods: list[dict[str, Any]] = []
+            c_graph: list[dict[str, Any]] = []
+            per_dex: list[dict[str, Any]] = []
+            for p in extracted:
+                try:
+                    vr_vmp = det.analyze_dex(p.read_bytes())
+                except Exception:
+                    per_dex.append({"file": p.name, "normal": 0, "nop": 0, "vmp": 0})
+                    continue
+                tot += vr_vmp.total_methods
+                norm += vr_vmp.normal_count
+                nops += vr_vmp.nop_count
+                vmps += vr_vmp.vmp_count
+                v_methods.extend({**m, "dex_file": p.name} for m in vr_vmp.vmp_methods)
+                c_graph.extend({**c, "dex_file": p.name} for c in vr_vmp.call_graph)
+                per_dex.append(
+                    {
+                        "file": p.name,
+                        "normal": vr_vmp.normal_count,
+                        "nop": vr_vmp.nop_count,
+                        "vmp": vr_vmp.vmp_count,
+                    }
+                )
+            vmp_data = {
+                "total_methods": tot,
+                "normal_count": norm,
+                "nop_count": nops,
+                "vmp_count": vmps,
+                "vmp_methods": v_methods,
+                "call_graph": c_graph,
+            }
+            _emit(
+                on_event,
+                "vmp_done",
+                {
+                    "per_dex": per_dex,
+                    "vmp": vmp_data,
+                    "vmp_methods": v_methods,
+                    "quality": quality_report,
+                },
+            )
+            if quality_report is not None:
+                (output / "report.json").write_text(
+                    json.dumps(quality_report.to_dict(), indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+
+        # Optional Repack
+        repacked_path: Path | None = None
+        if repack and extracted:
+            step += 1
+            _emit(
+                on_event,
+                "stage_start",
+                {
+                    "step": step,
+                    "total_steps": total_steps,
+                    "stage": "repack",
+                    "title": t("pipe.stage.repack.title", lang),
+                    "detail": None,
+                },
+            )
+            from unpack.repack.repacker import Repacker
+
+            rep_res = Repacker().repack(bundle.base_apk, output, output / "repacked")
+            if rep_res.success:
+                repacked_path = rep_res.output_path
+            _emit(on_event, "repack_done", {"repacked_path": repacked_path, "result": rep_res})
+
+        # 7. Commercial Audit Report (HTML5 + JSON)
+        step += 1
+        _emit(
+            on_event,
+            "stage_start",
+            {
+                "step": step,
+                "total_steps": total_steps,
+                "stage": "report",
+                "title": t("pipe.stage.report.title", lang),
+                "detail": None,
+            },
+        )
+        audit = reporter.build_audit_report(
+            apk,
+            scan=scan_res,
+            inspect=inspect_data,
+            quality=quality_report,
+            verify_results=verify_list,
+            repair_results=repair_dicts,
+            vmp=vmp_data,
+            lang=lang,
+        )
+        html_dest = report_html or (output / "audit_report.html")
+        html_dest.parent.mkdir(parents=True, exist_ok=True)
+        html_dest.write_text(ReportGenerator.render(audit, "html", lang=lang), encoding="utf-8")
+        json_dest = output / "audit_report.json"
+        json_dest.write_text(render_json(audit), encoding="utf-8")
+        _emit(on_event, "report_done", {"audit": audit, "report_html": html_dest, "apk": apk})
 
     return {
         "target": str(apk),
         "mode": "offline",
         "grade": audit.grade,
         "risk_score": audit.risk_score,
+        "manifest_security_score": audit.manifest_security_score,
+        "packer_complexity_score": audit.packer_complexity_score,
         "findings": len(audit.findings),
         "extracted_dex": [p.name for p in extracted],
         "report_html": str(html_dest),
+        "report_json": str(json_dest),
         "repacked": str(repacked_path) if repacked_path else None,
     }
 

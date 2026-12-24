@@ -60,19 +60,25 @@ class TestVmpDetector:
         assert detector.classify_insns(insns, insns_size=4) == MethodClassification.NORMAL
 
     def test_classify_too_many_non_trivial_ops_is_normal(self, detector):
-        # insns_size is within the VMP stub size limit (<=3) and an invoke
-        # is present, but every code unit's opcode byte happens to be
-        # non-trivial (none are nop/return), so there are too many
-        # non-trivial opcodes for this to be considered a pure dispatcher
-        # stub.
+        # Even when MAX_VMP_STUB_UNITS permits 5 units, >MAX_NON_TRIVIAL_OPS real
+        # instructions (const/4 + const/4 + invoke-static = 3 non-trivial ops) is NORMAL.
+        class _WideDetector(VmpDetector):
+            MAX_VMP_STUB_UNITS = 5
+
         insns = bytes(
             [
-                0x71, 0x10,  # invoke-static
-                0x02, 0x00,  # non-trivial op (method_idx low byte)
-                0x05, 0x00,  # non-trivial op (args low byte)
+                0x12, 0x10,  # const/4 v0, #1 (1 unit)
+                0x12, 0x21,  # const/4 v1, #2 (1 unit)
+                0x71, 0x20, 0x02, 0x00, 0x10, 0x00,  # invoke-static {v0, v1}, method@2 (3 units)
             ]
         )
-        assert detector.classify_insns(insns, insns_size=3) == MethodClassification.NORMAL
+        assert _WideDetector().classify_insns(insns, insns_size=5) == MethodClassification.NORMAL
+
+        # A 3-unit getter (iget-object v0, v1, field@0x0171; return-object v0) whose 16-bit
+        # field_idx happens to carry 0x71 (invoke-static) in its low byte MUST NOT desync!
+        getter_insns = bytes([0x54, 0x10, 0x71, 0x01, 0x11, 0x00])
+        assert detector.classify_insns(getter_insns, insns_size=3) == MethodClassification.NORMAL
+        assert detector.first_invoke_target(getter_insns, insns_size=3) is None
 
     def test_short_constructor_is_not_vmp(self, detector):
         """super.<init>() + return-void should be NORMAL, not a VMP stub.

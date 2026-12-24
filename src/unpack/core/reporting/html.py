@@ -349,6 +349,23 @@ def render_html(audit: AuditReport, lang: str = "en") -> str:
         if manifest:
             pkg_name = str(manifest.get("package") or manifest.get("package_name") or "—")
             perms_val = t("report.kv.perms_val", eff, total=len(perms), dangerous=len(dangerous_perms))
+            cert_fp = str(signing.get("sha256_fingerprint") or signing.get("certificate_sha256") or "")
+            if not cert_fp and signing.get("certificates"):
+                c0 = signing["certificates"][0]
+                if isinstance(c0, dict):
+                    cert_fp = str(c0.get("sha256_fingerprint") or c0.get("sha256") or "")
+            cert_extra = ""
+            if cert_fp:
+                fp_lbl = "签名证书 SHA-256" if is_zh else "Cert SHA-256"
+                val_st = str(signing.get("validity_status") or "")
+                val_badge = f' <span class="badge sev-pass">{_esc(val_st.upper())}</span>' if val_st == "valid" else (
+                    f' <span class="badge sev-high">{_esc(val_st.upper())}</span>' if val_st in ("expired", "not_yet_valid") else ""
+                )
+                cert_extra = (
+                    f'<div><span class="k">{_esc(fp_lbl)}</span>'
+                    f'<span class="v"><code>{_esc(cert_fp[:23] + "…" if len(cert_fp) > 24 else cert_fp)}</code> '
+                    f'{_copy_btn(cert_fp, copy_lbl)}{val_badge}</span></div>'
+                )
             manifest_kv = (
                 '<div class="kv-grid">'
                 f'<div><span class="k">{_esc(t("report.kv.package", eff))}</span><span class="v"><code>{_esc(pkg_name)}</code> {_copy_btn(pkg_name, copy_lbl)}</span></div>'
@@ -357,6 +374,7 @@ def render_html(audit: AuditReport, lang: str = "en") -> str:
                 f'<div><span class="k">{_esc(t("report.kv.debug_backup", eff))}</span><span class="v">{_esc(manifest.get("debuggable"))} / {_esc(manifest.get("allow_backup"))}</span></div>'
                 f'<div><span class="k">{_esc(t("report.kv.signing", eff))}</span><span class="v">{_esc(", ".join(signing.get("schemes") or []) or "—")}</span></div>'
                 f'<div><span class="k">{_esc(t("report.kv.permissions", eff))}</span><span class="v">{_esc(perms_val)}</span></div>'
+                f"{cert_extra}"
                 "</div>"
             )
 
@@ -747,6 +765,7 @@ footer {{ margin-top: 28px; text-align: center; font-size: 12px; color: var(--mu
       <div class="meta-row">
         <span class="meta-pill">{_esc(t("report.meta.target", eff))}: <code>{_esc(audit.target)}</code> {_copy_btn(audit.target, copy_lbl)}</span>
         {sha_pill}
+        <span class="meta-pill">{_esc("加固复杂度" if is_zh else "Packer Complexity")}: <code>{int(getattr(audit, "packer_complexity_score", 0))}/100</code> · {_esc("静态安全" if is_zh else "Static Security")}: <code>{int(getattr(audit, "manifest_security_score", 0))}/100</code></span>
         <span class="meta-pill">{_esc(t("report.meta.generated", eff))}: {_esc(audit.generated_at)}</span>
         <span class="meta-pill">UNPACK v{_esc(audit.tool_version)}</span>
       </div>

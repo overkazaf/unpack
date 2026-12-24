@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from unpack.logging_config import get_logger
+from unpack.repair.dex_parser import natural_dex_sort_key
 from unpack.utils.fs import file_sha256
 
 log = get_logger(__name__)
@@ -16,7 +17,7 @@ _SIGNATURE_SUFFIXES = (".SF", ".RSA", ".DSA", ".EC", ".MF")
 _ROOT_DEX_RE = re.compile(r"^classes\d*\.dex$")
 _DETERMINISTIC_ZIP_DT = (1981, 1, 1, 0, 0, 0)
 _MAX_ENTRY_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
-_MAX_REPACK_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
+_MAX_REPACK_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 _PAGE_ALIGNMENT_BYTES = 4096
 _DEFAULT_STORED_ALIGNMENT_BYTES = 4
 
@@ -65,13 +66,9 @@ def _is_safe_dex_source(dex_path: Path, dex_root: Path) -> bool:
         return False
 
 
-def _dex_sort_key(path: Path) -> tuple[int, str]:
-    """Order ``classes.dex``, ``classes2.dex``, ..., ``classes10.dex`` naturally before custom names."""
-    m = re.match(r"^classes(\d*).*\.dex$", path.name)
-    if m:
-        num = int(m.group(1)) if m.group(1) else 1
-        return (0, f"{num:06d}_{path.name}")
-    return (1, path.name)
+def _dex_sort_key(path: Path) -> tuple[int, int, tuple[tuple[int, int | str], ...]]:
+    """Order ``classes.dex``, ``classes2.dex``, ..., ``classes10.dex`` (and numbered dumps) naturally."""
+    return natural_dex_sort_key(path.name)
 
 
 def _build_aligned_zipinfo(

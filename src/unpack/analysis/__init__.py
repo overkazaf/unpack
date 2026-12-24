@@ -18,6 +18,7 @@ from unpack.analysis.disasm import (
 )
 from unpack.analysis.ioc import (
     ANTI_ANALYSIS_RE,
+    DOMAIN_RE,
     DYNAMIC_LOAD_RE,
     IP_RE,
     SECRET_RE,
@@ -31,12 +32,14 @@ from unpack.analysis.ioc import (
 from unpack.analysis.native import ElfSectionInfo, NativeAnalyzer, NativeLibInfo, shannon_entropy
 from unpack.analysis.vmp import MethodClassification, VmpDetector, VmpReport
 from unpack.analysis.xref import XrefBuilder, XrefReport
+from unpack.repair.dex_parser import iter_dex_from_apk, natural_dex_sort_key
 
 __all__ = [
     "ANTI_ANALYSIS_RE",
     "ClassDetail",
     "ClassPage",
     "ClassSummary",
+    "DOMAIN_RE",
     "DYNAMIC_LOAD_RE",
     "DalvikDecoder",
     "DecodedInstruction",
@@ -65,5 +68,7 @@ __all__ = [
     "categorize_string",
     "classify_ioc",
     "is_benign_schema_url",
+    "iter_dex_from_apk",
+    "natural_dex_sort_key",
     "shannon_entropy",
 ]

@@ -2,22 +2,74 @@
 
 from __future__ import annotations
 
+import inspect as _py_inspect
 import shutil
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from unpack.cli.common import CONFIDENCE_HIDE_THRESHOLD, dex_natural_sort_key
+
+_IOC_SEVERITY_RANK: dict[str, int] = {
+    "critical": 4,
+    "high": 3,
+    "medium": 2,
+    "low": 1,
+    "info": 0,
+}
+
 
 def scan_apk_rich(apk_path: Path) -> dict[str, Any]:
     from unpack.core.scanner import PackerScanner
 
-    return PackerScanner().scan(apk_path, verbose=True).to_detailed_dict()
+    res = PackerScanner().scan(apk_path, verbose=True)
+    d = res.to_detailed_dict()
+    if isinstance(d.get("all_dex_info"), list):
+        d["all_dex_info"] = sorted(
+            d["all_dex_info"],
+            key=lambda entry: dex_natural_sort_key(str(entry.get("name") or "")),
+        )
+    # Match CLI gate_low_confidence (<10%) so sub-threshold single-cert hits do not false-positive in Studio
+    if d.get("packer_name") and float(d.get("confidence") or 0.0) < CONFIDENCE_HIDE_THRESHOLD:
+        obfs = list(d.get("native_obfuscators") or [])
+        fws = list(d.get("detected_frameworks") or [])
+        d["packer_name"] = None
+        d["packer_version"] = None
+        d["protection_level"] = "none"
+        d["confidence"] = 0.0
+        d["confidence_tier"] = "none"
+        d["matched_signatures"] = []
+        d["recommended_engine"] = "memory"
+        d["recommended_flags"] = ["-e", "memory"] if obfs else []
+        d["anti_frida_risk"] = "medium" if obfs else "low"
+        d["risk_score"] = 45 if obfs else 10
+        d["details"] = "No high-confidence packer detected"
+        if fws:
+            d["strategy_reason"] = (
+                f"No commercial packer detected ({', '.join(fws)} application); "
+                "proceed with framework-aware static analysis or JADX decompilation."
+            )
+        else:
+            d["strategy_reason"] = (
+                "No commercial packer detected; static inspection or JADX decompilation can proceed directly."
+            )
+    return d
 
 
-def inspect_apk_rich(apk_path: Path) -> dict[str, Any]:
+def inspect_apk_rich(apk_path: Path, scan_result: Any = None) -> dict[str, Any]:
     from unpack.core.inspector import ApkInspector
 
-    return ApkInspector().inspect(apk_path, deep_elf=True, include_dex_metrics=True).to_dict()
+    inspector = ApkInspector()
+    kwargs: dict[str, Any] = {"deep_elf": True, "include_dex_metrics": True}
+    if scan_result is not None and "scan_result" in _py_inspect.signature(inspector.inspect).parameters:
+        kwargs["scan_result"] = scan_result
+    d = inspector.inspect(apk_path, **kwargs).to_dict()
+    if isinstance(d.get("dex_files"), list):
+        d["dex_files"] = sorted(
+            d["dex_files"],
+            key=lambda entry: dex_natural_sort_key(str(entry.get("name") or "")),
+        )
+    return d
 
 
 def run_doctor_rich(check_devices: bool = True) -> dict[str, Any]:
@@ -69,7 +121,10 @@ def aggregate_vmp_analysis(
     per_dex: list[dict[str, Any]] = []
 
     for dname, raw in dex_items:
-        rep = analyze_vmp_dex_bytes(raw, dname)
+        try:
+            rep = analyze_vmp_dex_bytes(raw, dname)
+        except Exception:
+            continue
         total_methods += rep["total_methods"]
         normal_count += rep["normal_count"]
         nop_count += rep["nop_count"]
@@ -150,56 +205,139 @@ _ALL_EXTENDED_IOC_CATEGORIES: tuple[str, ...] = (
 
 
 def aggregate_ioc_items(
-    dex_browsers: Iterable[tuple[str, DexBrowserSession]],
+    dex_browsers: Iterable[tuple[str, DexBrowserSession | bytes]],
     *,
     query: str = "",
     category: str = "",
     limit: int = 200,
 ) -> dict[str, Any]:
-    """Scan DEX string pools via ``classify_ioc`` for high-signal threat indicators."""
+    """Scan DEX string pools via single-pass ``classify_ioc`` in ``O(1-DEX)`` streaming memory."""
+    from unpack.analysis.ioc import classify_ioc
+    from unpack.repair.dex_parser import DexFile
+
     target_cats = (
-        (category,)
+        frozenset((category,))
         if category in _ALL_EXTENDED_IOC_CATEGORIES
-        else _ALL_EXTENDED_IOC_CATEGORIES
+        else frozenset(_ALL_EXTENDED_IOC_CATEGORIES)
     )
+    q_low = query.strip().lower()
     counts = dict.fromkeys(_ALL_EXTENDED_IOC_CATEGORIES, 0)
     severity_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0}
-    items: list[dict[str, Any]] = []
+    matched_items: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    first_invalid: InvalidDexError | None = None
+    parsed_any = False
 
-    for dex_name, browser in dex_browsers:
-        for cat in target_cats:
-            hits = browser.search_strings(query=query, category=cat, limit=limit)
-            for h in hits:
-                val = str(h.get("value") or "")
-                ext_cat = str(h.get("extended_category") or h.get("category") or cat)
-                dedup_key = (ext_cat, val)
-                if dedup_key in seen:
+    def _record_finding(dex_name: str, str_idx: int, raw_val: str) -> None:
+        finding = classify_ioc(raw_val)
+        if finding is None:
+            return
+        ext_cat = str(finding.extended_category or finding.category)
+        if ext_cat not in target_cats:
+            return
+        clean_val = str(
+            getattr(finding, "matched_value", None)
+            or getattr(finding, "value", None)
+            or raw_val
+        ).strip()[:512]
+        if not clean_val:
+            return
+        if q_low and q_low not in clean_val.lower() and q_low not in raw_val.lower():
+            return
+        dedup_key = (ext_cat, clean_val)
+        if dedup_key in seen:
+            return
+        seen.add(dedup_key)
+        counts[ext_cat] = counts.get(ext_cat, 0) + 1
+        sev = str(finding.severity or "medium").lower()
+        if sev in severity_counts:
+            severity_counts[sev] += 1
+        matched_items.append(
+            {
+                "dex": dex_name,
+                "index": str_idx,
+                "category": ext_cat,
+                "base_category": finding.category or ext_cat,
+                "subcategory": finding.subcategory or "",
+                "severity": sev,
+                "confidence": round(float(finding.confidence), 2),
+                "value": clean_val,
+                "length": len(clean_val),
+            }
+        )
+
+    import struct as _struct
+
+    fast_iter_fn = getattr(DexFile, "iter_strings_from_bytes", None)
+    for dex_name, source in dex_browsers:
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            raw_bytes = bytes(source)
+            try:
+                validate_parseable_dex_bytes(raw_bytes, name=dex_name)
+            except InvalidDexError as exc:
+                if first_invalid is None:
+                    first_invalid = exc
+                continue
+
+            string_iter: Any = None
+            if callable(fast_iter_fn) and len(raw_bytes) >= 0x70 and raw_bytes[:4] == b"dex\n":
+                endian_tag = _struct.unpack_from("<I", raw_bytes, 40)[0]
+                fmt_c = ">" if endian_tag == 0x78563412 else "<"
+                s_sz, s_off = _struct.unpack_from(f"{fmt_c}2I", raw_bytes, 56)
+                if s_sz == 0 or (s_off >= 0x70 and s_off + s_sz * 4 <= len(raw_bytes)):
+                    parsed_any = True
+                    string_iter = fast_iter_fn(raw_bytes, limit=200_000) if s_sz > 0 else ()
+
+            if string_iter is None:
+                try:
+                    dex = DexFile.parse(raw_bytes)
+                except Exception as exc:
+                    if first_invalid is None:
+                        first_invalid = InvalidDexError(
+                            f"DEX '{dex_name}' is encrypted, truncated, or structurally malformed: {exc}"
+                        )
                     continue
-                seen.add(dedup_key)
-                counts[ext_cat] = counts.get(ext_cat, 0) + 1
-                sev = str(h.get("severity") or "medium").lower()
-                if sev in severity_counts:
-                    severity_counts[sev] += 1
-                if len(items) < limit:
-                    items.append(
-                        {
-                            "dex": dex_name,
-                            "index": h.get("index", 0),
-                            "category": ext_cat,
-                            "base_category": h.get("base_category") or ext_cat,
-                            "subcategory": h.get("subcategory") or "",
-                            "severity": sev,
-                            "confidence": h.get("confidence", 0.9),
-                            "value": val,
-                            "length": len(val),
-                        }
-                    )
+                parsed_any = True
+                str_count = min(dex.header.string_ids_size, 200_000)
+                string_iter = (
+                    dex.iter_strings(limit=200_000)
+                    if hasattr(dex, "iter_strings")
+                    else ((i, dex.get_string(i)) for i in range(str_count))
+                )
+
+            for idx, val in string_iter:
+                if val:
+                    _record_finding(dex_name, idx, val)
+        else:
+            parsed_any = True
+            dex_obj = getattr(getattr(source, "_inspector", None), "_dex", None)
+            if dex_obj is not None and hasattr(dex_obj, "iter_strings"):
+                for idx, val in dex_obj.iter_strings(limit=200_000):
+                    if val:
+                        _record_finding(dex_name, idx, val)
+            elif dex_obj is not None and hasattr(dex_obj, "get_string"):
+                str_count = min(dex_obj.header.string_ids_size, 200_000)
+                for idx in range(str_count):
+                    val = dex_obj.get_string(idx)
+                    if val:
+                        _record_finding(dex_name, idx, val)
+            else:
+                for cat in target_cats:
+                    for h in source.search_strings(query=query, category=cat, limit=limit):
+                        val = str(h.get("value") or "")
+                        _record_finding(dex_name, int(h.get("index", 0)), val)
+
+    if not parsed_any and first_invalid is not None:
+        raise first_invalid
+
+    matched_items.sort(
+        key=lambda item: (-_IOC_SEVERITY_RANK.get(item["severity"], 0), item["category"], item["index"])
+    )
     return {
         "total": sum(counts.values()),
         "counts": counts,
         "severity_counts": severity_counts,
-        "items": items,
+        "items": matched_items[: max(1, limit)],
     }
 
 
@@ -364,13 +502,18 @@ class DexBrowserSession:
             subcat = finding.subcategory if finding else h.get("subcategory", "")
             sev = finding.severity if finding else h.get("severity", "info")
             conf = round(finding.confidence, 2) if finding else 0.0
+            disp_val = (
+                str(getattr(finding, "matched_value", None) or getattr(finding, "value", None) or val)
+                if (finding is not None and category != "plain")
+                else val
+            )
             out.append(
                 {
                     **h,
                     "index": idx,
                     "string_idx": idx,
-                    "value": val,
-                    "length": len(val),
+                    "value": disp_val,
+                    "length": len(disp_val),
                     "category": ext_cat,
                     "base_category": base_cat,
                     "extended_category": ext_cat,

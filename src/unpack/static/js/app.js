@@ -480,6 +480,9 @@
     try {
       const res = await API.scanSample(sampleId);
       if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
+      if (res.sample && typeof res.sample === "object") {
+        Object.assign(Store.activeSample, res.sample);
+      }
       Store.activeSample.scan_result = res.scan;
       await refreshSamples();
       UI.toast(
@@ -504,6 +507,9 @@
     try {
       const res = await API.inspectSample(sampleId, refresh);
       if (Store.activeSampleId !== sampleId || !Store.activeSample) return;
+      if (res.sample && typeof res.sample === "object") {
+        Object.assign(Store.activeSample, res.sample);
+      }
       Store.activeSample.inspect_result = res.inspect;
     } catch (err) {
       if (Store.activeSampleId === sampleId) Store.errors.overview = err.message;
@@ -520,7 +526,11 @@
     try {
       const res = await API.listDex(sampleId);
       if (Store.activeSampleId !== sampleId) return;
-      Store.dex.list = res.dex_files || [];
+      const rawList = (res.dex_files || []).slice();
+      if (UI.dexNaturalCompare) {
+        rawList.sort((a, b) => UI.dexNaturalCompare(a.name, b.name));
+      }
+      Store.dex.list = rawList;
       if (Store.dex.list.length && !Store.dex.selectedDex) {
         Store.dex.selectedDex = Store.dex.list[0].name;
       }

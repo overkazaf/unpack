@@ -35,6 +35,7 @@ def render_pipeline_blueprint(
     plan: dict[str, Any],
     *,
     lang: str | None = None,
+    show_next_steps: bool = True,
 ) -> None:
     """Render a rich visual Pipeline Execution Blueprint with live preflight & remediation."""
     eff = eff_lang(lang)
@@ -197,11 +198,12 @@ def render_pipeline_blueprint(
             console.print(f"\n  [{C_INFO}]{safe(t('pipe.remediation.offline_tip', eff))}[/]")
             console.print(f"    [{C_INFO}]$[/] [cmd]{safe(plan['offline_alternative_cmd'])}[/]")
 
-    # 5. Copyable commands
-    cmd_steps: list[tuple[str, str]] = []
-    if plan.get("recommended_cmd"):
-        cmd_steps.append((plan["recommended_cmd"], t("pipe.cmd.recommended", eff)))
-    if plan.get("offline_alternative_cmd") and plan.get("offline_alternative_cmd") != plan.get("recommended_cmd"):
-        cmd_steps.append((plan["offline_alternative_cmd"], t("pipe.cmd.offline_alt", eff)))
-    if cmd_steps:
-        render_next_steps(console, cmd_steps, lang=eff)
+    # 5. Copyable commands (omitted when --execute is already running right below)
+    if show_next_steps:
+        cmd_steps: list[tuple[str, str]] = []
+        if plan.get("recommended_cmd"):
+            cmd_steps.append((plan["recommended_cmd"], t("pipe.cmd.recommended", eff)))
+        if plan.get("offline_alternative_cmd") and plan.get("offline_alternative_cmd") != plan.get("recommended_cmd"):
+            cmd_steps.append((plan["offline_alternative_cmd"], t("pipe.cmd.offline_alt", eff)))
+        if cmd_steps:
+            render_next_steps(console, cmd_steps, lang=eff)

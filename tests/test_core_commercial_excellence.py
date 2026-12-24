@@ -837,3 +837,314 @@ class TestWorkspaceDoctorDedupAndPipelineHardening:
         assert corrupt_summary["findings"] >= 1
         assert Path(corrupt_summary["report_html"]).exists()
 
+
+# ---------------------------------------------------------------------------
+# 5. Real-World Commercial Refinements (X.509 C=310000, v2/v3.1 Certs,
+#    Unified Risk Calibration, Split .apks/.xapk Bundles & FP Immunity)
+# ---------------------------------------------------------------------------
+
+
+def _build_self_signed_der_cert(
+    *,
+    country_value: str = "310000",
+    org_name: str = "CloudMusic",
+    common_name: str = "ReleaseSigner",
+    days_offset_start: int = -30,
+    days_offset_end: int = 365,
+) -> bytes:
+    """Create a real DER X.509 certificate (allowing non-ISO 6-char postal country codes like C=310000)."""
+    import warnings as py_warnings
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    with py_warnings.catch_warnings():
+        py_warnings.simplefilter("ignore")
+        subject = issuer = x509.Name(
+            [
+                x509.NameAttribute(NameOID.COUNTRY_NAME, country_value, _validate=False),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, org_name),
+                x509.NameAttribute(NameOID.COMMON_NAME, common_name),
+            ]
+        )
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now + timedelta(days=days_offset_start))
+        .not_valid_after(now + timedelta(days=days_offset_end))
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.DER)
+
+
+def _wrap_der_cert_in_v2_or_v31_scheme_payload(cert_der: bytes) -> bytes:
+    """Build a valid length-prefixed APK Signature Scheme v2/v3/v3.1 block value containing cert_der."""
+    digests = b""
+    certs_seq = struct.pack("<I", len(cert_der)) + cert_der
+    signed_data = struct.pack("<I", len(digests)) + digests + struct.pack("<I", len(certs_seq)) + certs_seq
+    # Trailing empty signatures + public key placeholders inside signer
+    signer = struct.pack("<I", len(signed_data)) + signed_data + struct.pack("<II", 0, 0)
+    signers = struct.pack("<I", len(signer)) + signer
+    return struct.pack("<I", len(signers)) + signers
+
+
+def _inject_apk_signing_block(apk_path: Path, pairs_list: list[tuple[int, bytes]]) -> None:
+    """Inject an ``APK Sig Block 42`` with ``(scheme_id, payload)`` pairs before ZIP Central Directory."""
+    blob = bytearray(apk_path.read_bytes())
+    eocd_pos = blob.rfind(b"PK\x05\x06")
+    cd_offset = struct.unpack_from("<I", blob, eocd_pos + 16)[0]
+    encoded_pairs = b"".join(
+        struct.pack("<QI", 4 + len(payload), scheme_id) + payload
+        for scheme_id, payload in pairs_list
+    )
+    block_size = len(encoded_pairs) + 24
+    sig_block = (
+        struct.pack("<Q", block_size)
+        + encoded_pairs
+        + struct.pack("<Q", block_size)
+        + b"APK Sig Block 42"
+    )
+    new_blob = bytearray(blob[:cd_offset]) + sig_block + bytearray(blob[cd_offset:])
+    new_eocd = new_blob.rfind(b"PK\x05\x06")
+    struct.pack_into("<I", new_blob, new_eocd + 16, cd_offset + len(sig_block))
+    apk_path.write_bytes(bytes(new_blob))
+
+
+class TestRealWorldCommercialRefinements:
+    def test_x509_nonstandard_postal_country_emits_zero_warnings_and_v2_v31_cert_extraction(
+        self, tmp_path: Path, synthetic_dex_bytes: bytes
+    ) -> None:
+        import warnings as py_warnings
+
+        from unpack.core.inspector import SignatureInfo, SigningInfo
+
+        assert SignatureInfo is SigningInfo
+
+        # 1. Non-standard C=310000 DER cert in META-INF/CERT.RSA -> ZERO UserWarning on stderr
+        der_postal = _build_self_signed_der_cert(country_value="310000", org_name="CloudMusic")
+        apk_v1 = _write_apk(
+            tmp_path / "postal_cert.apk",
+            {
+                "classes.dex": synthetic_dex_bytes + b"\x00" * 60_000,
+                "META-INF/CERT.RSA": der_postal,
+            },
+        )
+        with py_warnings.catch_warnings(record=True) as caught:
+            py_warnings.simplefilter("always")
+            res_v1 = ApkInspector().inspect(apk_v1)
+        assert [w for w in caught if issubclass(w.category, UserWarning)] == []
+        assert len(res_v1.signing.certificates) == 1
+        c0 = res_v1.signing.certificates[0]
+        assert "310000" in c0.subject
+        assert ":" in c0.sha256_fingerprint and len(c0.sha256_fingerprint) == 95
+        assert c0.validity_status == "valid"
+        assert c0.is_expired is False
+        assert c0.is_self_signed is True
+        assert c0.not_valid_before and c0.not_valid_after
+        assert res_v1.signing.sha256_fingerprint == c0.sha256_fingerprint
+        assert res_v1.signing.certificate_sha256 == c0.sha256
+        assert res_v1.signing.validity_status == "valid"
+
+        # 2. Modern v2 + v3.1 (0x1B93AD61) ONLY APK (NO META-INF/*.RSA) + >2MB padding pair + expired cert
+        der_expired = _build_self_signed_der_cert(
+            country_value="CN",
+            org_name="ModernV31Corp",
+            days_offset_start=-400,
+            days_offset_end=-10,
+        )
+        scheme_payload = _wrap_der_cert_in_v2_or_v31_scheme_payload(der_expired)
+        apk_v31 = _write_apk(
+            tmp_path / "modern_v31_only.apk",
+            {"classes.dex": synthetic_dex_bytes + b"\x00" * 60_000},
+        )
+        # Put a 2.2 MB channel/padding pair BEFORE v2 & v3.1 to prove seek-based traversal never truncates at 2 MB!
+        _inject_apk_signing_block(
+            apk_v31,
+            [
+                (0x42726577, b"\x00" * (2_200_000)),
+                (0x7109871A, scheme_payload),  # v2
+                (0x1B93AD61, scheme_payload),  # v3.1
+            ],
+        )
+        res_v31 = ApkInspector().inspect(apk_v31)
+        assert res_v31.signing.v1_signed is False
+        assert res_v31.signing.v2_signed is True
+        assert res_v31.signing.v31_signed is True
+        assert res_v31.signing.schemes == ["v2", "v3.1"]
+        assert len(res_v31.signing.certificates) == 1
+        assert "ModernV31Corp" in res_v31.signing.certificates[0].subject
+        assert res_v31.signing.certificates[0].validity_status == "expired"
+        assert res_v31.signing.certificates[0].is_expired is True
+        assert res_v31.signing.validity_status == "expired"
+
+    def test_unified_risk_calibration_across_scanner_inspector_and_html_report(
+        self, tmp_path: Path, synthetic_dex_bytes: bytes
+    ) -> None:
+        der_cert = _build_self_signed_der_cert(country_value="CN", org_name="NetEaseTest")
+        apk = _write_apk(
+            tmp_path / "yidun_vmp.apk",
+            {
+                "AndroidManifest.xml": "com.netease.nis.wrapper.MyApplication".encode("utf-16le"),
+                "classes.dex": synthetic_dex_bytes,
+                "lib/arm64-v8a/libnesec.so": _minimal_elf64(),
+                "META-INF/CERT.RSA": der_cert,
+            },
+        )
+        scan = PackerScanner().scan(apk, verbose=True)
+        assert scan.packer_name == "网易易盾"
+        assert scan.protection_level == ProtectionLevel.VMP
+        assert scan.risk_score == 90
+        assert scan.packer_complexity_score == 90
+
+        insp_standalone = ApkInspector().inspect(apk)
+        insp_fused = ApkInspector().inspect(apk, scan_result=scan)
+        assert insp_standalone.risk_score == 90
+        assert insp_standalone.risk_grade == "F"
+        assert insp_standalone.packer_complexity_score == 90
+        assert insp_fused.risk_score == insp_standalone.risk_score == 90
+
+        audit = Reporter().build_audit_report(apk, scan=scan, inspect=insp_fused)
+        assert audit.risk_score == 90
+        assert audit.grade == "F"
+        assert audit.packer_complexity_score == 90
+        assert audit.manifest_security_score == insp_fused.manifest_security_score
+
+        html_out = render_html(audit, lang="en")
+        assert "Packer Complexity" in html_out
+        assert "90/100" in html_out
+        assert "Cert SHA-256" in html_out
+
+    def test_split_apk_bundles_apks_and_xapk_scan_inspect_and_offline_pipeline_no_double_count(
+        self, tmp_path: Path, synthetic_dex_bytes: bytes
+    ) -> None:
+        from unpack.utils.apk import (
+            get_package_name,
+            is_apk_bundle,
+            list_apk_files,
+            natural_dex_sort_key,
+        )
+
+        assert sorted(["classes10.dex", "classes2.dex", "classes.dex"], key=natural_dex_sort_key) == [
+            "classes.dex",
+            "classes2.dex",
+            "classes10.dex",
+        ]
+
+        # Build base.apk (multi-DEX in out-of-order names, no .so) + split_config.arm64_v8a.apk (with libnesec.so)
+        base_apk = _write_apk(
+            tmp_path / "inner_base.apk",
+            {
+                "AndroidManifest.xml": "com.netease.nis.wrapper.MyApplication".encode("utf-16le"),
+                "classes10.dex": synthetic_dex_bytes,
+                "classes.dex": synthetic_dex_bytes,
+                "classes2.dex": synthetic_dex_bytes,
+            },
+        )
+        abi_split = _write_apk(
+            tmp_path / "inner_arm64.apk",
+            {
+                "lib/arm64-v8a/libnesec.so": _minimal_elf64(),
+            },
+        )
+
+        # 1. .apks bundle
+        apks_bundle = _write_apk(
+            tmp_path / "sample_bundle.apks",
+            {
+                "toc.pb": b"\x08\x01",
+                "splits/base-master.apk": base_apk.read_bytes(),
+                "splits/base-arm64_v8a.apk": abi_split.read_bytes(),
+            },
+        )
+        assert is_apk_bundle(apks_bundle) is True
+        assert "lib/arm64-v8a/libnesec.so" in list_apk_files(apks_bundle, "lib/")
+
+        s_apks = PackerScanner().scan(apks_bundle, verbose=True)
+        assert s_apks.packer_name == "网易易盾"
+        assert s_apks.apk_info.get("is_bundle") is True
+        assert [d["name"] for d in s_apks.all_dex_info] == ["classes.dex", "classes2.dex", "classes10.dex"]
+
+        ins_apks = ApkInspector().inspect(apks_bundle)
+        assert ins_apks.manifest.is_split_apk is True
+        assert [n.name for n in ins_apks.native_libs] == ["libnesec.so"]
+        assert [d.name for d in ins_apks.dex_files] == ["classes.dex", "classes2.dex", "classes10.dex"]
+
+        # Offline pipeline on .apks bundle: natural DEX order + ZERO 2x _repaired.dex double-counting!
+        pipe_out = tmp_path / "apks_pipe_out"
+        summary = run_offline_pipeline(apks_bundle, output=pipe_out)
+        assert summary["extracted_dex"] == ["classes.dex", "classes2.dex", "classes10.dex"]
+        q_json = json.loads((pipe_out / "report.json").read_text(encoding="utf-8"))
+        assert q_json["dex_count"] == 3
+        assert [d["file"] for d in q_json["per_dex"]] == ["classes.dex", "classes2.dex", "classes10.dex"]
+        assert Path(summary["report_html"]).exists()
+        assert Path(summary["report_json"]).exists()
+
+        # 2. .xapk bundle with manifest.json
+        xapk_bundle = _write_apk(
+            tmp_path / "sample.xapk",
+            {
+                "manifest.json": json.dumps(
+                    {
+                        "xapk_version": 2,
+                        "package_name": "com.demo.xapkapp",
+                        "split_apks": [
+                            {"file": "com.demo.xapkapp.apk", "id": "base"},
+                            {"file": "config.arm64_v8a.apk", "id": "config.arm64_v8a"},
+                        ],
+                    }
+                ).encode("utf-8"),
+                "com.demo.xapkapp.apk": base_apk.read_bytes(),
+                "config.arm64_v8a.apk": abi_split.read_bytes(),
+            },
+        )
+        assert is_apk_bundle(xapk_bundle) is True
+        assert get_package_name(xapk_bundle) == "com.demo.xapkapp"
+        assert PackerScanner().scan(xapk_bundle).packer_name == "网易易盾"
+
+    def test_real_world_false_positive_immunity_unity_ads_ndk_mangled_and_publisher_cert(
+        self, tmp_path: Path, synthetic_dex_bytes: bytes
+    ) -> None:
+        from unpack.core.scanner import _is_genuine_dex2c_symbol, _is_genuine_vmp_symbol
+
+        # 1. NDK C++ Itanium-mangled symbols & SQLite / JNI DTO helpers must NOT false-positive
+        assert _is_genuine_vmp_symbol("_ZNSt6__ndk111__call_onceERVmPvPFvS2_E") is False
+        assert _is_genuine_vmp_symbol("_Z16av_j4a_SetJavaVMP7_JavaVM") is False
+        assert _is_genuine_vmp_symbol("sqlite3_vmprintf") is False
+        assert _is_genuine_vmp_symbol("vmp_entry") is True
+        assert _is_genuine_vmp_symbol("_ZN5shell9VmpEngine3runEv") is True
+        assert _is_genuine_dex2c_symbol("ConvertJava2CMobileDeviceInfos") is False
+        assert _is_genuine_dex2c_symbol("dex2c_dispatch") is True
+
+        # 2. App bundling Unity Ads reflection string + Tencent corporate X.509 cert + libBugly-rqd.so
+        #    without actual Unity engine or packer structural artifacts -> clean!
+        tencent_cert = _build_self_signed_der_cert(country_value="CN", org_name="Tencent Technology")
+        clean_commercial = _write_apk(
+            tmp_path / "clean_commercial_ads.apk",
+            {
+                "classes.dex": (
+                    synthetic_dex_bytes
+                    + b"Lcom/unity3d/player/UnityPlayer;\x00Lkotlin/Metadata;\x00"
+                    + b"\x00" * 60_000
+                ),
+                "lib/arm64-v8a/libBugly-rqd.so": _minimal_elf64(b"RegisterNatives\x00ptrace\x00"),
+                "META-INF/CERT.RSA": tencent_cert,
+            },
+        )
+        res = PackerScanner().scan(clean_commercial, verbose=True)
+        assert res.packer_name is None
+        assert "Unity (IL2CPP)" not in res.detected_frameworks
+        assert "Unity" not in res.detected_frameworks
+        assert "Kotlin" in res.detected_frameworks
+        assert res.native_obfuscators == []
+        assert res.risk_score == 10
+        assert res.packer_complexity_score == 0
+
+

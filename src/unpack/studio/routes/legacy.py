@@ -56,10 +56,11 @@ def api_scan():
         return api_error("No file uploaded", "NO_FILE", 400)
     f = request.files["file"]
     safe = safe_filename(f.filename, "")
-    if not safe or not safe.lower().endswith(".apk"):
-        return api_error("File must be an .apk", "INVALID_FILE", 400)
+    ext = Path(safe).suffix.lower()
+    if not safe or ext not in {".apk", ".apks", ".xapk"}:
+        return api_error("File must be an .apk, .apks, or .xapk", "INVALID_FILE", 400)
 
-    with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
         f.save(tmp)
         tmp_path = Path(tmp.name)
 
@@ -97,8 +98,8 @@ def api_full():
             return api_error("Cached APK not found", "NOT_FOUND", 404)
     elif "file" in request.files and request.files["file"].filename:
         f = request.files["file"]
-        if not safe_filename(f.filename, "").lower().endswith(".apk"):
-            return api_error("File must be an .apk", "INVALID_FILE", 400)
+        if Path(safe_filename(f.filename, "")).suffix.lower() not in {".apk", ".apks", ".xapk"}:
+            return api_error("File must be an .apk, .apks, or .xapk", "INVALID_FILE", 400)
         try:
             sample = ctx.save_uploaded_file(f)
         except ValueError as exc:

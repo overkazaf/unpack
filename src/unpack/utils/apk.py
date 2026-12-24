@@ -1,17 +1,24 @@
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import re
 import shlex
 import struct
 import subprocess
+import tempfile
 import warnings
 import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from unpack.logging_config import get_logger
 from unpack.utils.adb import adb_cmd, adb_shell, get_device_serial
 from unpack.utils.fs import (
+    DEFAULT_MAX_ZIP_RATIO,
     ZipSafetyError,
     is_safe_zip_member,
     safe_read_zip_entry,
@@ -25,11 +32,27 @@ _COMPONENT_CLASS_RE = re.compile(
     r"^\.?[a-zA-Z_$][a-zA-Z0-9_$]*(\.[a-zA-Z_$][a-zA-Z0-9_$]*)*$"
 )
 _INTENT_ACTION_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{1,254}$")
+_DEX_NATURAL_RE = re.compile(r"^classes(\d*)\.dex$", re.IGNORECASE)
 _MAX_PACKAGE_NAME_LEN = 255
 _MAX_COMPONENT_NAME_LEN = 512
 _MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 _MAX_AXML_STRING_BYTES = 4096
 _MAX_ZIP_LIST_ENTRIES = 100_000
+_MAX_BUNDLE_APK_MEMBERS = 128
+_MAX_BUNDLE_ENTRY_BYTES = 512 * 1024 * 1024
+_MAX_BUNDLE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+_BUNDLE_EXTENSIONS: frozenset[str] = frozenset({".apks", ".xapk", ".apkm"})
+
+
+def natural_dex_sort_key(name: str) -> tuple[int, int, str]:
+    """Return a sort key ordering ``classes.dex, classes2.dex, ..., classes10.dex`` naturally."""
+    leaf = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    m = _DEX_NATURAL_RE.match(leaf)
+    if m:
+        idx_str = m.group(1)
+        idx = 1 if idx_str == "" else int(idx_str)
+        return (0, idx, str(name))
+    return (1, 0, str(name))
 
 
 def silence_androguard_logs() -> None:
@@ -123,8 +146,29 @@ def _is_manifest_zip_safe(apk_path: Path) -> bool:
 
 
 def get_package_name(apk_path: Path) -> str | None:
+    if is_apk_bundle(apk_path):
+        try:
+            with resolve_apk_bundle(apk_path) as bundle:
+                xapk_pkg = bundle.bundle_manifest.get("package_name")
+                if isinstance(xapk_pkg, str) and xapk_pkg:
+                    with contextlib.suppress(ValueError):
+                        return validate_package_name(xapk_pkg)
+                if bundle.base_apk != apk_path:
+                    return get_package_name(bundle.base_apk)
+        except (ZipSafetyError, zipfile.BadZipFile, OSError) as exc:
+            log.debug("Bundle get_package_name rejected for %s: %s", apk_path, exc)
+            return None
+
     if not _is_manifest_zip_safe(apk_path):
         return None
+
+    # Fast pure-Python AXML string-pool & AXMLPrinter extraction avoids loading
+    # multi-hundred-MB ZIPs + 30 MB resources.arsc inside AndroAPK.__init__.
+    fast_pkg = _parse_package_from_binary_manifest(apk_path)
+    if fast_pkg:
+        with contextlib.suppress(ValueError):
+            return validate_package_name(fast_pkg)
+
     try:
         silence_androguard_logs()
         from androguard.core.apk import APK
@@ -140,7 +184,7 @@ def get_package_name(apk_path: Path) -> str | None:
     except Exception as exc:
         log.debug("androguard get_package_name fallback for %s: %s", apk_path, exc)
 
-    return _parse_package_from_binary_manifest(apk_path)
+    return None
 
 
 def _parse_package_from_binary_manifest(apk_path: Path) -> str | None:
@@ -155,7 +199,25 @@ def _parse_package_from_binary_manifest(apk_path: Path) -> str | None:
         log.debug("Binary manifest read rejected for %s: %s", apk_path, exc)
         return None
 
-    return _extract_package_from_axml(data)
+    try:
+        silence_androguard_logs()
+        from androguard.core.axml import AXMLPrinter
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            xml = AXMLPrinter(data).get_xml_obj()
+            if xml is not None:
+                pkg = xml.get("package")
+                if isinstance(pkg, str) and pkg:
+                    return validate_package_name(pkg)
+    except Exception:
+        pass
+
+    pkg_fallback = _extract_package_from_axml(data)
+    if pkg_fallback:
+        with contextlib.suppress(ValueError):
+            return validate_package_name(pkg_fallback)
+    return None
 
 
 def _extract_package_from_axml(data: bytes) -> str | None:
@@ -262,7 +324,268 @@ def _parse_string_pool(data: bytes) -> list[str]:
     return strings
 
 
+@dataclass
+class ResolvedApkBundle:
+    """Resolved primary ``base.apk`` plus ABI/feature split APKs for single APKs or ``.apks``/``.xapk`` bundles."""
+
+    original_path: Path
+    base_apk: Path
+    split_apks: list[Path] = field(default_factory=list)
+    is_bundle: bool = False
+    bundle_format: str = ""
+    bundle_manifest: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def all_apks(self) -> list[Path]:
+        return [self.base_apk, *self.split_apks]
+
+
+def is_apk_bundle(apk_path: Path) -> bool:
+    """Return True iff ``apk_path`` is an ``.apks``/``.xapk``/ZIP split-APK bundle rather than a single APK."""
+    if not isinstance(apk_path, Path) or not apk_path.is_file():
+        return False
+    try:
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_ZIP_LIST_ENTRIES:
+                return False
+            has_root_manifest = False
+            nested_apk_count = 0
+            for info in infos:
+                fname = info.filename
+                if fname == "AndroidManifest.xml":
+                    has_root_manifest = True
+                    break
+                if (
+                    not info.is_dir()
+                    and fname.lower().endswith(".apk")
+                    and is_safe_zip_member(fname)
+                ):
+                    nested_apk_count += 1
+            return (not has_root_manifest) and nested_apk_count > 0
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+def _stream_zip_member_to_path(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    dest_path: Path,
+    *,
+    max_uncompressed_bytes: int,
+    max_ratio: float = DEFAULT_MAX_ZIP_RATIO,
+    chunk_size: int = 65536,
+) -> int:
+    """Stream ``info`` from ``zf`` to ``dest_path`` with zip-slip, symlink, and zip-bomb enforcement."""
+    if not is_safe_zip_member(info.filename):
+        raise ZipSafetyError(f"Unsafe bundle member path: {info.filename!r}")
+    unix_mode = (info.external_attr >> 16) & 0xFFFF
+    if unix_mode != 0 and (unix_mode & 0o170000) == 0o120000:
+        raise ZipSafetyError(f"Refusing symlink bundle entry: {info.filename!r}")
+    if info.file_size < 0 or info.file_size > max_uncompressed_bytes:
+        raise ZipSafetyError(
+            f"Bundle entry {info.filename!r} declared size ({info.file_size} B) "
+            f"exceeds limit ({max_uncompressed_bytes} B)"
+        )
+    ratio_floor = 1024 * 1024
+    if (
+        max_ratio > 0
+        and info.file_size >= ratio_floor
+        and (info.file_size / max(1, info.compress_size)) > max_ratio
+    ):
+        raise ZipSafetyError(
+            f"Bundle entry {info.filename!r} exceeds max compression ratio ({max_ratio:.1f}x)"
+        )
+
+    total = 0
+    with zf.open(info, "r") as src, dest_path.open("wb") as dst:
+        while True:
+            piece = src.read(chunk_size)
+            if not piece:
+                break
+            total += len(piece)
+            if total > max_uncompressed_bytes:
+                raise ZipSafetyError(
+                    f"Bundle entry {info.filename!r} inflated past limit ({max_uncompressed_bytes} B)"
+                )
+            if (
+                max_ratio > 0
+                and total >= ratio_floor
+                and (total / max(1, info.compress_size)) > max_ratio
+            ):
+                raise ZipSafetyError(
+                    f"Bundle entry {info.filename!r} stream exceeded max compression ratio ({max_ratio:.1f}x)"
+                )
+            dst.write(piece)
+    return total
+
+
+def _select_base_apk(
+    extracted: list[tuple[str, Path]],
+    xapk_manifest: dict[str, Any],
+) -> tuple[Path, list[Path]]:
+    """Select the primary ``base.apk`` and remaining split APKs from extracted bundle members."""
+    if len(extracted) == 1:
+        return extracted[0][1], []
+
+    preferred_files: set[str] = set()
+    pkg_name = str(xapk_manifest.get("package_name") or "").strip()
+    if pkg_name:
+        preferred_files.add(f"{pkg_name}.apk".lower())
+    for item in xapk_manifest.get("split_apks") or []:
+        if isinstance(item, dict) and str(item.get("id") or "").lower() == "base":
+            fval = str(item.get("file") or "").strip()
+            if fval:
+                preferred_files.add(fval.replace("\\", "/").rsplit("/", 1)[-1].lower())
+
+    scored: list[tuple[tuple[int, int, int, str], Path]] = []
+    for member_name, local_path in extracted:
+        leaf = member_name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        is_split_named = leaf.startswith(("split_config.", "config.", "split_")) or (
+            leaf.startswith("base-") and leaf != "base-master.apk"
+        )
+        has_manifest = False
+        has_dex = False
+        try:
+            with zipfile.ZipFile(local_path, "r") as izf:
+                inames = set(izf.namelist()[:_MAX_ZIP_LIST_ENTRIES])
+                has_manifest = "AndroidManifest.xml" in inames
+                has_dex = "classes.dex" in inames or any(
+                    n.endswith(".dex") and "/" not in n for n in inames
+                )
+        except (zipfile.BadZipFile, OSError):
+            pass
+
+        if leaf in ("base.apk", "base-master.apk") or leaf in preferred_files:
+            tier = 5
+        elif leaf.startswith("standalone-"):
+            tier = 4
+        elif has_manifest and has_dex and not is_split_named:
+            tier = 3
+        elif has_manifest and not is_split_named:
+            tier = 2
+        elif has_manifest:
+            tier = 1
+        else:
+            tier = 0
+
+        fsize = local_path.stat().st_size if local_path.exists() else 0
+        scored.append(((tier, int(has_dex), fsize, leaf), local_path))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    base_apk = scored[0][1]
+    splits = sorted((p for _, p in scored[1:]), key=lambda p: p.name)
+    return base_apk, splits
+
+
+@contextlib.contextmanager
+def resolve_apk_bundle(apk_path: Path) -> Iterator[ResolvedApkBundle]:
+    """Context-manage transparent resolution of single APKs and ``.apks``/``.xapk`` split bundles.
+
+    For ordinary single APKs, yields ``base_apk=apk_path`` + ``find_sibling_splits(apk_path)``
+    with zero disk extraction. For ``.apks``/``.xapk``/ZIP split bundles, safely streams
+    embedded ``*.apk`` members into a temporary directory, identifies ``base.apk`` + ABI/feature
+    splits, and cleans up on exit.
+    """
+    if not is_apk_bundle(apk_path):
+        siblings = find_sibling_splits(apk_path) if apk_path.is_file() else []
+        yield ResolvedApkBundle(
+            original_path=apk_path,
+            base_apk=apk_path,
+            split_apks=siblings,
+            is_bundle=False,
+        )
+        return
+
+    with tempfile.TemporaryDirectory(prefix="unpack_bundle_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        xapk_manifest: dict[str, Any] = {}
+        extracted: list[tuple[str, Path]] = []
+        used_names: set[str] = set()
+        cumulative_bytes = 0
+
+        ext_low = apk_path.suffix.lower()
+        bundle_fmt = ext_low.lstrip(".") if ext_low in _BUNDLE_EXTENSIONS else "zip_bundle"
+
+        with zipfile.ZipFile(apk_path, "r") as zf:
+            names_set = set(zf.namelist()[:_MAX_ZIP_LIST_ENTRIES])
+            if "manifest.json" in names_set:
+                bundle_fmt = "xapk"
+                with contextlib.suppress(ZipSafetyError, json.JSONDecodeError, UnicodeDecodeError, KeyError):
+                    raw_m = safe_read_zip_entry(zf, "manifest.json", max_uncompressed_bytes=1024 * 1024)
+                    parsed_m = json.loads(raw_m.decode("utf-8"))
+                    if isinstance(parsed_m, dict):
+                        xapk_manifest = parsed_m
+            elif "toc.pb" in names_set and bundle_fmt == "zip_bundle":
+                bundle_fmt = "apks"
+
+            apk_infos = [
+                info
+                for info in zf.infolist()[:_MAX_ZIP_LIST_ENTRIES]
+                if not info.is_dir()
+                and info.filename.lower().endswith(".apk")
+                and is_safe_zip_member(info.filename)
+            ]
+            if len(apk_infos) > _MAX_BUNDLE_APK_MEMBERS:
+                raise ZipSafetyError(
+                    f"Bundle {apk_path.name} contains {len(apk_infos)} APKs (limit {_MAX_BUNDLE_APK_MEMBERS})"
+                )
+
+            for idx, info in enumerate(apk_infos):
+                remaining = _MAX_BUNDLE_TOTAL_BYTES - cumulative_bytes
+                if remaining <= 0:
+                    raise ZipSafetyError(
+                        f"Bundle {apk_path.name} exceeded total uncompressed budget ({_MAX_BUNDLE_TOTAL_BYTES} B)"
+                    )
+                safe_leaf = sanitize_filename(
+                    info.filename.rsplit("/", 1)[-1],
+                    fallback=f"split_{idx:02d}.apk",
+                )
+                if not safe_leaf.lower().endswith(".apk"):
+                    safe_leaf = f"{safe_leaf}.apk"
+                if safe_leaf in used_names:
+                    stem, _, _ = safe_leaf.rpartition(".")
+                    safe_leaf = f"{stem}_{idx:02d}.apk"
+                used_names.add(safe_leaf)
+
+                dest_apk = tmp_dir / safe_leaf
+                written = _stream_zip_member_to_path(
+                    zf,
+                    info,
+                    dest_apk,
+                    max_uncompressed_bytes=min(_MAX_BUNDLE_ENTRY_BYTES, remaining),
+                )
+                cumulative_bytes += written
+                extracted.append((info.filename, dest_apk))
+
+        if not extracted:
+            yield ResolvedApkBundle(
+                original_path=apk_path,
+                base_apk=apk_path,
+                split_apks=[],
+                is_bundle=False,
+            )
+            return
+
+        base_apk, split_apks = _select_base_apk(extracted, xapk_manifest)
+        yield ResolvedApkBundle(
+            original_path=apk_path,
+            base_apk=base_apk,
+            split_apks=split_apks,
+            is_bundle=True,
+            bundle_format=bundle_fmt,
+            bundle_manifest=xapk_manifest,
+        )
+
+
 def list_apk_files(apk_path: Path, prefix: str = "") -> list[str]:
+    if is_apk_bundle(apk_path):
+        try:
+            with resolve_apk_bundle(apk_path) as bundle:
+                merged = merge_apk_entries(bundle.all_apks)
+                return [n for n in merged if n.startswith(prefix)]
+        except (ZipSafetyError, zipfile.BadZipFile, OSError):
+            return []
     try:
         with zipfile.ZipFile(apk_path, "r") as zf:
             names = zf.namelist()
@@ -331,8 +654,11 @@ def pull_all_splits(
 
 def find_sibling_splits(apk_path: Path) -> list[Path]:
     parent = apk_path.parent
-    splits = sorted(parent.glob("split_*.apk"))
-    return [s for s in splits if s != apk_path]
+    candidates = set(parent.glob("split_*.apk"))
+    if apk_path.name.lower() in ("base.apk", "base-master.apk"):
+        candidates.update(parent.glob("config.*.apk"))
+        candidates.update(parent.glob("base-*.apk"))
+    return sorted(s for s in candidates if s != apk_path and s.is_file())
 
 
 def merge_apk_entries(apk_paths: list[Path]) -> dict[str, Path]:

@@ -12,6 +12,8 @@ from unpack.repair.dex_parser import (
     EncodedMethod,
     decode_access_flags,
     has_valid_dex_header_markers,
+    iter_dex_from_apk,
+    natural_dex_sort_key,
 )
 from unpack.repair.dex_repair import DexRepairPipeline, FieldDiff, RepairDiff, RepairResult
 from unpack.repair.verifier import DexVerifier, VerifyCheck, VerifyResult
@@ -34,5 +36,7 @@ __all__ = [
     "VerifyResult",
     "decode_access_flags",
     "has_valid_dex_header_markers",
+    "iter_dex_from_apk",
+    "natural_dex_sort_key",
     "score_bytecode_quality",
 ]

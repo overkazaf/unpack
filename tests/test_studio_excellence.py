@@ -926,3 +926,228 @@ def test_wave2_high_signal_ioc_classification_and_xml_noise_suppression(tmp_path
         app.config["UNPACK_CLEANUP"]()
 
 
+# ---------------------------------------------------------------------------
+# 7. Wave-3 Real-World Excellence: CLI Flag Dedup, NN/100 Risk Fusion & .apks/.xapk Streaming
+# ---------------------------------------------------------------------------
+
+
+def test_wave3_studio_command_bar_deduplication_and_nn_over_100_risk_gauges():
+    """Studio Overview never duplicates -e/--engine flags and renders risk gauges as NN/100 (never NN%)."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("Node.js runtime not available")
+
+    pkg_dir = Path(unpack.__file__).resolve().parent
+    js_dir = pkg_dir / "static/js"
+    probe = f"""
+    global.window = global;
+    global.document = {{
+      documentElement: {{ setAttribute() {{}}, lang: "en" }},
+      getElementById() {{ return null; }},
+      querySelectorAll() {{ return []; }},
+    }};
+    global.localStorage = {{ getItem() {{ return null; }}, setItem() {{}} }};
+    global.navigator = {{ language: "en-US" }};
+    global.location = {{ search: "" }};
+    require({json.dumps(str(js_dir / "i18n.js"))});
+    require({json.dumps(str(js_dir / "state.js"))});
+    require({json.dumps(str(js_dir / "components.js"))});
+    require({json.dumps(str(js_dir / "views.js"))});
+    require({json.dumps(str(js_dir / "pipeline.js"))});
+
+    const UI = global.UnpackUI;
+    // 1. Flag deduplication covers -e, --engine, --engine=val, and duplicate --deep
+    const cmd1 = UI.buildDumpCliCommand("NeteaseCloudMusic_9.6.48.apk", "ebpf", ["-e", "ebpf", "--deep"]);
+    if (cmd1 !== 'unpack dump "NeteaseCloudMusic_9.6.48.apk" -e ebpf --deep') {{
+      throw new Error("Unexpected cmd1: " + cmd1);
+    }}
+    const cmd2 = UI.buildDumpCliCommand("app.apk", "ebpf", ["--engine", "ebpf", "--deep", "--deep"]);
+    if (cmd2 !== 'unpack dump "app.apk" -e ebpf --deep') {{
+      throw new Error("Unexpected cmd2: " + cmd2);
+    }}
+    const cmd3 = UI.buildDumpCliCommand("app.apk", "frida", ["--engine=frida", "--timeout", "30"]);
+    if (cmd3 !== 'unpack dump "app.apk" -e frida --timeout 30') {{
+      throw new Error("Unexpected cmd3: " + cmd3);
+    }}
+
+    // 2. Natural DEX ordering comparator
+    const dexNames = ["classes10.dex", "classes2.dex", "classes.dex", "split_a__classes2.dex", "split_a__classes.dex"];
+    dexNames.sort(UI.dexNaturalCompare);
+    if (JSON.stringify(dexNames) !== JSON.stringify(["classes.dex", "classes2.dex", "classes10.dex", "split_a__classes.dex", "split_a__classes2.dex"])) {{
+      throw new Error("Unexpected natural DEX order: " + JSON.stringify(dexNames));
+    }}
+
+    // 3. Full Overview View render check: Confidence is %, Packer Score & Audit Risk are NN/100, zero duplicate engine flags!
+    global.UnpackStore.activeSample = {{
+      id: "abcd1234abcd1234",
+      name: "NeteaseCloudMusic_9.6.48.apk",
+      kind: "apk",
+      sha256: "a".repeat(64),
+      risk_score: 86,
+      risk_grade: "F",
+      packer_risk_score: 90,
+      static_risk_score: 55,
+      static_risk_grade: "D",
+      scan_result: {{
+        packer_name: "网易易盾",
+        packer_version: "v2",
+        protection_level: "vmp",
+        confidence: 0.74,
+        confidence_tier: "high",
+        anti_frida_risk: "high",
+        risk_score: 90,
+        recommended_engine: "ebpf",
+        recommended_flags: ["-e", "ebpf", "--deep"],
+        matched_signatures: ["so:libnesec.so"],
+        score_breakdown: [],
+      }},
+      inspect_result: {{
+        risk_score: 55,
+        risk_grade: "D",
+        manifest: {{ package: "com.netease.cloudmusic" }},
+        signing: {{ schemes: ["v1", "v2"] }},
+        permissions: [],
+        dex_files: [],
+        native_libs: [],
+        findings: [],
+      }},
+    }};
+
+    const html = global.UnpackViews.overview();
+    if (html.includes("--engine ebpf -e ebpf")) {{
+      throw new Error("Duplicate engine flags still present in Overview HTML!");
+    }}
+    if (!html.includes("unpack dump &quot;NeteaseCloudMusic_9.6.48.apk&quot; -e ebpf --deep")) {{
+      throw new Error("Expected idiomatic deduplicated dump command in Overview HTML");
+    }}
+    if (!html.includes(">74%<")) {{
+      throw new Error("Expected Confidence gauge to render 74%");
+    }}
+    if (!html.includes(">90/100<") || !html.includes(">86/100<")) {{
+      throw new Error("Expected Packer Score (90/100) and Audit Risk (86/100) gauges in Overview HTML");
+    }}
+    if (html.includes(">55%<") || html.includes(">90%<") || html.includes(">86%<")) {{
+      throw new Error("Risk scores must never render with % sign!");
+    }}
+    if (!html.includes("STATIC GRADE D") || !html.includes("55/100")) {{
+      throw new Error("Expected STATIC GRADE D · 55/100 badge on Manifest card");
+    }}
+    """
+    proc = subprocess.run([node_bin, "-e", probe], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_wave3_studio_risk_fusion_parity_and_apks_xapk_streaming(tmp_path):
+    """Studio scan + inspect fuses risk consistently with exported report, and .apks/.xapk bundles stream >12 DEXs in natural order."""
+    local_dir = tmp_path / "apks"
+    local_dir.mkdir()
+
+    # 1. Packed APK: verify scan -> inspect preserves packer_risk_score & matches JSON audit report risk_score!
+    packed_apk = local_dir / "packed_vmp.apk"
+    packed_apk.write_bytes(_build_rich_apk())
+
+    # 2. Multi-DEX .apks and .xapk split bundles with 14 scrambled DEX entries (> old 8/12 DEX caps!)
+    base_buf = io.BytesIO()
+    with zipfile.ZipFile(base_buf, "w", zipfile.ZIP_DEFLATED) as bzf:
+        bzf.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + b"\x00" * 32)
+        for idx in (12, 2, 10, 1, 3, 11, 4, 5, 6, 7, 8, 9, 13):
+            dname = "classes.dex" if idx == 1 else f"classes{idx}.dex"
+            dex_b = _build_rich_dex(
+                url_lit=f"https://c2-{idx}.example.org/gate",
+                secret_lit="AKIAIOSFODNN7EXAMPLE" if idx == 13 else "benign_token_placeholder",
+            )
+            bzf.writestr(dname, dex_b)
+
+    feat_buf = io.BytesIO()
+    with zipfile.ZipFile(feat_buf, "w", zipfile.ZIP_DEFLATED) as fzf:
+        fzf.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + b"\x00" * 32)
+        fzf.writestr("classes.dex", _build_rich_dex(url_lit="https://feature-split.example.org/api"))
+
+    apks_bundle = local_dir / "super_bundle.apks"
+    with zipfile.ZipFile(apks_bundle, "w", zipfile.ZIP_DEFLATED) as ozf:
+        ozf.writestr("splits/split_feature.apk", feat_buf.getvalue())
+        ozf.writestr("splits/base-master.apk", base_buf.getvalue())
+
+    xapk_bytes = io.BytesIO()
+    with zipfile.ZipFile(xapk_bytes, "w", zipfile.ZIP_DEFLATED) as xzf:
+        xzf.writestr("manifest.json", b'{"xapk_version":2}')
+        xzf.writestr("com.demo.app.apk", base_buf.getvalue())
+
+    app = create_app(local_roots=[local_dir], workspace_dir=tmp_path / "ws")
+    app.config["TESTING"] = True
+    try:
+        with app.test_client() as client:
+            # A. Local-library lists .apks as kind="apk"
+            lib_items = client.get("/api/v1/local-library").get_json()["items"]
+            apks_lib = next(it for it in lib_items if it["name"] == "super_bundle.apks")
+            assert apks_lib["kind"] == "apk"
+
+            # B. Scan -> Inspect risk consistency with exported Audit Report
+            s_packed = client.post(
+                "/api/v1/samples/import-local",
+                json={"path": str(packed_apk), "auto_scan": True},
+            ).get_json()["sample"]
+            sid_p = s_packed["id"]
+            assert s_packed["packer_risk_score"] is not None and s_packed["packer_risk_score"] >= 50
+
+            insp_res = client.get(f"/api/v1/samples/{sid_p}/inspect").get_json()
+            after_insp_sample = insp_res["sample"]
+            assert after_insp_sample["packer_risk_score"] == s_packed["packer_risk_score"]
+            expected_static = insp_res["inspect"].get(
+                "manifest_security_score", insp_res["inspect"]["risk_score"]
+            )
+            assert after_insp_sample["static_risk_score"] == expected_static
+
+            rep_json = json.loads(
+                client.get(f"/api/v1/samples/{sid_p}/reports?format=json").get_data(as_text=True)
+            )
+            assert after_insp_sample["risk_score"] == rep_json["risk_score"]
+            assert after_insp_sample["risk_grade"] == rep_json["grade"]
+
+            # C. Import .apks bundle -> kind="apk", 14 DEX entries in natural order, /iocs finds secret in classes13.dex!
+            s_bundle = client.post(
+                "/api/v1/samples/import-local",
+                json={"path": str(apks_bundle), "auto_scan": True},
+            ).get_json()["sample"]
+            assert s_bundle["kind"] == "apk"
+            assert s_bundle["dex_count"] == 14
+            bsid = s_bundle["id"]
+
+            dex_list = client.get(f"/api/v1/samples/{bsid}/dex").get_json()["dex_files"]
+            expected_order = [
+                "classes.dex",
+                *[f"classes{i}.dex" for i in range(2, 14)],
+                "split_feature__classes.dex",
+            ]
+            assert [d["name"] for d in dex_list] == expected_order
+
+            # Single-pass O(1-DEX) /iocs reaches classes13.dex & split_feature__classes.dex (beyond old 8-DEX cap!)
+            iocs = client.get(f"/api/v1/samples/{bsid}/iocs").get_json()["iocs"]
+            assert iocs["counts"]["secret"] == 1
+            assert iocs["counts"]["url"] == 14
+
+            # O(1-DEX) /vmp analyzes all 14 DEXs (beyond old 12-DEX cap!)
+            vmp = client.post(f"/api/v1/samples/{bsid}/vmp", json={}).get_json()["vmp"]
+            assert vmp["dex_analyzed"] == 14
+
+            # DEX class browser works on secondary split DEX too
+            split_cls = client.get(
+                f"/api/v1/samples/{bsid}/dex/split_feature__classes.dex/classes"
+            )
+            assert split_cls.status_code == 200
+            assert split_cls.get_json()["total"] == 1
+
+            # D. Direct multipart upload of .xapk bundle succeeds with kind="apk"
+            r_up = client.post(
+                "/api/v1/samples/upload",
+                data={"files": (io.BytesIO(xapk_bytes.getvalue()), "uploaded_app.xapk")},
+                content_type="multipart/form-data",
+            )
+            assert r_up.status_code == 201
+            assert r_up.get_json()["items"][0]["kind"] == "apk"
+            assert r_up.get_json()["items"][0]["dex_count"] == 13
+    finally:
+        app.config["UNPACK_CLEANUP"]()
+
+
+

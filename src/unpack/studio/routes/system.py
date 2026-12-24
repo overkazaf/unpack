@@ -63,7 +63,7 @@ def api_v1_local_library():
                 items.append(
                     {
                         "name": child.name,
-                        "kind": "apk" if child.suffix.lower() == ".apk" else "dex",
+                        "kind": "apk" if child.suffix.lower() in {".apk", ".apks", ".xapk"} else "dex",
                         "root": root.name,
                         "path": str(child.resolve()),
                         "display_path": f"{root.name}/{child.name}",

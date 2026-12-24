@@ -199,11 +199,12 @@ def vmp(
     pipe_mode = json_stdout or plain_stderr
 
     try:
-        dex_blobs = common.load_dex_blobs(
+        dex_stream = common.iter_dex_blobs(
             dex_dir,
             json_stdout=json_stdout,
             plain_stderr=plain_stderr,
         )
+        est_count = max(1, common.count_dex_blobs(dex_dir))
         from unpack.analysis.vmp import VmpDetector
 
         detector = VmpDetector()
@@ -212,8 +213,8 @@ def vmp(
         per_dex: list[dict[str, Any]] = []
         total = normal = nop = vmp_total = 0
 
-        with common.spinner(t("cli.spinner.vmp", eff, count=len(dex_blobs)), enabled=not pipe_mode):
-            for dex_name, blob in dex_blobs:
+        with common.spinner(t("cli.spinner.vmp", eff, count=est_count), enabled=not pipe_mode):
+            for dex_name, blob in dex_stream:
                 report = detector.analyze_dex(blob)
                 total += report.total_methods
                 normal += report.normal_count
@@ -357,23 +358,29 @@ def xref(
     plain_stderr = report_fmt and (out is None or str(out) == "-")
     pipe_mode = json_stdout or plain_stderr
 
+    dex_file_count = 0
     try:
-        dex_blobs = common.load_dex_blobs(
+        dex_stream = common.iter_dex_blobs(
             dex_dir,
             json_stdout=json_stdout,
             plain_stderr=plain_stderr,
         )
+        est_count = max(1, common.count_dex_blobs(dex_dir))
         builder = XrefBuilder()
-        with common.spinner(t("cli.spinner.xref", eff, count=len(dex_blobs)), enabled=not pipe_mode):
+        with common.spinner(t("cli.spinner.xref", eff, count=est_count), enabled=not pipe_mode):
+            reports = []
             if hasattr(builder, "build"):
-                reports = [builder.build(blob) for _, blob in dex_blobs]
+                for _, blob in dex_stream:
+                    dex_file_count += 1
+                    reports.append(builder.build(blob))
             else:
                 with tempfile.TemporaryDirectory() as td:
-                    reports = []
-                    for idx, (fname, blob) in enumerate(dex_blobs):
+                    for idx, (fname, blob) in enumerate(dex_stream):
+                        dex_file_count += 1
                         tp = Path(td) / f"{idx}_{Path(fname).name}"
                         tp.write_bytes(blob)
                         reports.append(builder.build_file(tp))
+                        tp.unlink(missing_ok=True)
             merged = XrefBuilder.merge(reports)
     except Exception as exc:
         common.handle_cli_exception(
@@ -404,7 +411,7 @@ def xref(
         print_xref_summary(
             common.console,
             merged,
-            file_count=len(dex_blobs),
+            file_count=dex_file_count,
             search=search,
             show_sensitive=sensitive,
             limit=max(1, limit),
@@ -519,17 +526,20 @@ def ioc(
         else:
             wanted_sevs = set(parts)
 
+    dex_count = 0
     try:
-        dex_blobs = common.load_dex_blobs(
+        dex_stream = common.iter_dex_blobs(
             target,
             json_stdout=json_stdout,
             plain_stderr=plain_stderr,
         )
+        est_count = max(1, common.count_dex_blobs(target))
         from unpack.analysis import ioc as _ioc_mod
         from unpack.repair.dex_parser import DexFile
 
         classify_fn = getattr(_ioc_mod, "classify_ioc", None)
         categorize_fn = _ioc_mod.categorize_string
+        want_plain = include_plain or (wanted_cats is not None and "plain" in wanted_cats)
 
         q = (search or "").strip().lower()
         total_strings = 0
@@ -537,39 +547,86 @@ def ioc(
         by_sev: Counter[str] = Counter()
         by_cat: Counter[str] = Counter()
         seen_dedup: set[tuple[str, str]] = set()
+        first_parse_err: Exception | None = None
+        parsed_any_dex = False
 
-        with common.spinner(t("cli.spinner.ioc", eff, count=len(dex_blobs)), enabled=not pipe_mode):
-            for dex_name, blob in dex_blobs:
-                dex = DexFile.parse(blob)
-                str_count = min(dex.header.string_ids_size, 200_000)
+        import struct as _struct
+
+        fast_iter_fn = getattr(DexFile, "iter_strings_from_bytes", None)
+        with common.spinner(t("cli.spinner.ioc", eff, count=est_count), enabled=not pipe_mode):
+            for dex_name, blob in dex_stream:
+                dex_count += 1
+                string_iter: Any = None
+                str_count = 0
+                if callable(fast_iter_fn) and len(blob) >= 0x70 and blob[:4] == b"dex\n":
+                    endian_tag = _struct.unpack_from("<I", blob, 40)[0]
+                    if endian_tag in (0x12345678, 0x78563412):
+                        fmt_c = ">" if endian_tag == 0x78563412 else "<"
+                        s_sz, s_off = _struct.unpack_from(f"{fmt_c}2I", blob, 56)
+                        if s_sz == 0 or (s_off >= 0x70 and s_off + s_sz * 4 <= len(blob)):
+                            parsed_any_dex = True
+                            str_count = min(s_sz, 200_000)
+                            string_iter = fast_iter_fn(blob, limit=200_000) if s_sz > 0 else ()
+
+                if string_iter is None:
+                    try:
+                        dex = DexFile.parse(blob)
+                    except Exception as parse_exc:
+                        if first_parse_err is None:
+                            first_parse_err = parse_exc
+                        continue
+                    parsed_any_dex = True
+                    str_count = min(dex.header.string_ids_size, 200_000)
+                    string_iter = (
+                        dex.iter_strings(limit=200_000)
+                        if hasattr(dex, "iter_strings")
+                        else ((i, dex.get_string(i)) for i in range(str_count))
+                    )
+
                 total_strings += str_count
-                for idx in range(str_count):
-                    val = dex.get_string(idx)
+                for idx, val in string_iter:
                     if not val:
                         continue
                     subcat = ""
                     conf = 0.8
-                    finding = classify_fn(val) if callable(classify_fn) else None
-                    if finding is not None:
-                        cat = str(getattr(finding, "extended_category", None) or finding.category)
-                        sev = str(getattr(finding, "severity", None) or _ioc_severity_for(cat, val))
-                        subcat = str(getattr(finding, "subcategory", "") or "")
-                        conf = float(getattr(finding, "confidence", 0.9))
+                    display_val = val
+                    if callable(classify_fn):
+                        finding = classify_fn(val)
+                        if finding is not None:
+                            cat = str(getattr(finding, "extended_category", None) or finding.category)
+                            display_val = str(
+                                getattr(finding, "matched_value", None)
+                                or getattr(finding, "value", None)
+                                or val
+                            )
+                            sev = str(getattr(finding, "severity", None) or _ioc_severity_for(cat, display_val))
+                            subcat = str(getattr(finding, "subcategory", "") or "")
+                            conf = float(getattr(finding, "confidence", 0.9))
+                        else:
+                            if not want_plain:
+                                continue
+                            cat = "plain"
+                            sev = "info"
                     else:
                         cat = categorize_fn(val)
+                        if cat == "plain" and not want_plain:
+                            continue
                         sev = _ioc_severity_for(cat, val)
 
-                    if cat == "plain" and not include_plain and (wanted_cats is None or "plain" not in wanted_cats):
+                    if cat == "plain" and not want_plain:
                         continue
                     if wanted_cats is not None and cat.lower() not in wanted_cats and (
                         not subcat or subcat.lower() not in wanted_cats
                     ):
                         continue
-                    if q and q not in val.lower():
+                    if q and q not in display_val.lower() and q not in val.lower():
                         continue
                     if wanted_sevs is not None and sev not in wanted_sevs:
                         continue
-                    dedup_key = (cat, val[:512])
+                    clean_val = display_val.strip()[:512]
+                    if not clean_val:
+                        continue
+                    dedup_key = (cat, clean_val)
                     if dedup_key in seen_dedup:
                         continue
                     seen_dedup.add(dedup_key)
@@ -580,12 +637,14 @@ def ioc(
                         "string_idx": idx,
                         "category": cat,
                         "severity": sev,
-                        "value": val[:512],
+                        "value": clean_val,
                     }
                     if subcat:
                         hit_item["subcategory"] = subcat
                     hit_item["confidence"] = round(conf, 2)
                     all_hits.append(hit_item)
+        if not parsed_any_dex and first_parse_err is not None:
+            raise first_parse_err
     except Exception as exc:
         common.handle_cli_exception(
             exc,
@@ -599,7 +658,7 @@ def ioc(
 
     report_payload: dict[str, Any] = {
         "target": target.name,
-        "dex_count": len(dex_blobs),
+        "dex_count": dex_count,
         "total_strings_scanned": total_strings,
         "total_iocs": len(all_hits),
         "by_severity": {s: by_sev.get(s, 0) for s in ("critical", "high", "medium", "low", "info")},
@@ -756,7 +815,7 @@ def disasm(
                 )
 
     try:
-        dex_blobs = common.load_dex_blobs(
+        dex_stream = common.iter_dex_blobs(
             target,
             json_stdout=json_stdout,
             plain_stderr=smali_stdout,
@@ -767,14 +826,24 @@ def disasm(
         if parsed_spec is None and cls_name_opt:
             found_detail: dict[str, Any] | None = None
             found_overview: dict[str, Any] | None = None
-            for dex_name, blob in dex_blobs:
-                insp = DexInspector.from_bytes(blob, name=dex_name)
+            first_err: Exception | None = None
+            parsed_any = False
+            for dex_name, blob in dex_stream:
+                try:
+                    insp = DexInspector.from_bytes(blob, name=dex_name)
+                except Exception as parse_exc:
+                    if first_err is None:
+                        first_err = parse_exc
+                    continue
+                parsed_any = True
                 cd = insp.inspect_class(cls_name_opt)
                 if cd is not None:
                     found_detail = cd.to_dict()
                     found_detail["dex_file"] = dex_name
                     found_overview = insp.summary().to_dict()
                     break
+            if not parsed_any and first_err is not None:
+                raise first_err
             if found_detail is None:
                 q_hint = cls_name_opt.rsplit(".", 1)[-1].rstrip(";")
                 common.fail_error(
@@ -812,13 +881,21 @@ def disasm(
         disasm_dict: dict[str, Any] | None = None
         available_methods: list[str] = []
         eff_max = 5000 if max_insns <= 0 else max_insns
+        first_err_m: Exception | None = None
+        parsed_any_m = False
 
         with common.spinner(
             t("cli.spinner.disasm", eff, method=f"{cls_target}::{meth_target}", name=target.name),
             enabled=not pipe_mode,
         ):
-            for dex_name, blob in dex_blobs:
-                insp = DexInspector.from_bytes(blob, name=dex_name)
+            for dex_name, blob in dex_stream:
+                try:
+                    insp = DexInspector.from_bytes(blob, name=dex_name)
+                except Exception as parse_exc:
+                    if first_err_m is None:
+                        first_err_m = parse_exc
+                    continue
+                parsed_any_m = True
                 md = insp.disassemble_method(cls_target, meth_target, max_insns=eff_max)
                 if md is not None:
                     disasm_dict = md.to_dict()
@@ -827,6 +904,8 @@ def disasm(
                 cd = insp.inspect_class(cls_target)
                 if cd is not None and not available_methods:
                     available_methods = [m.name for m in cd.methods[:12]]
+        if not parsed_any_m and first_err_m is not None:
+            raise first_err_m
     except Exception as exc:
         common.handle_cli_exception(
             exc,

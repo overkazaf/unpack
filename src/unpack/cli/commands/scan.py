@@ -297,11 +297,24 @@ def inspect(
             enabled=not json_stdout and not plain_stderr and fmt_l == "table",
         ):
             data = common.inspect_apk_dict(target)
+            if isinstance(data.get("dex_files"), list):
+                data["dex_files"] = sorted(
+                    data["dex_files"],
+                    key=lambda entry: common.dex_natural_sort_key(str(entry.get("name") or "")),
+                )
             if want_apk_dex_drill:
                 from unpack.analysis.dex_inspector import DexInspector
 
                 parsed_m = common.parse_method_spec(disasm)
-                for dex_name, insp in DexInspector.from_apk(target).items():
+                for dex_name, blob in common.iter_dex_blobs(
+                    target,
+                    json_stdout=json_stdout,
+                    plain_stderr=plain_stderr,
+                ):
+                    try:
+                        insp = DexInspector.from_bytes(blob, name=dex_name)
+                    except Exception:
+                        continue
                     view: dict[str, Any] = {"overview": insp.summary().to_dict()}
                     if packages:
                         view["packages"] = [p.to_dict() for p in insp.package_tree()]
@@ -403,7 +416,10 @@ def _run_batch_scan(
     from unpack.core.scanner import PackerScanner
 
     scanner = PackerScanner()
-    apk_files = sorted(apk_dir.rglob("*.apk") if recursive else apk_dir.glob("*.apk"))
+    raw_iter = apk_dir.rglob("*") if recursive else apk_dir.iterdir()
+    apk_files = sorted(
+        p for p in raw_iter if p.is_file() and p.suffix.lower() in common.APK_ARCHIVE_EXTS
+    )
 
     if jsonl_mode:
         lines: list[str] = []

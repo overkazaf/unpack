@@ -10,16 +10,51 @@ call sites.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from unpack.analysis.disasm import DalvikDecoder, Instruction
+from unpack.analysis.disasm import FULL_FORMAT_SIZES, FULL_OPCODE_TABLE, DalvikDecoder, Instruction
 from unpack.analysis.ioc import classify_ioc
 from unpack.logging_config import get_logger
-from unpack.repair.dex_parser import DexFile
+from unpack.repair.dex_parser import DexFile, iter_dex_from_apk
 
 log = get_logger(__name__)
+
+# Reference kind codes for zero-allocation Dalvik bytecode scanning
+_REF_NONE = 0
+_REF_STR16 = 1
+_REF_STR32 = 2
+_REF_TYPE16 = 3
+_REF_METH16 = 4
+_REF_FIELD16 = 5
+
+
+def _build_fast_xref_table() -> tuple[tuple[int, int], ...]:
+    table: list[tuple[int, int]] = []
+    for op in range(256):
+        entry = FULL_OPCODE_TABLE.get(op)
+        if entry is None:
+            table.append((2, _REF_NONE))
+            continue
+        _mnem, fmt, ref_kind = entry
+        step = FULL_FORMAT_SIZES[fmt] * 2
+        if ref_kind == "string":
+            code = _REF_STR32 if fmt == "31c" else _REF_STR16
+        elif ref_kind == "type":
+            code = _REF_TYPE16
+        elif ref_kind == "method":
+            code = _REF_METH16
+        elif ref_kind == "field":
+            code = _REF_FIELD16
+        else:
+            code = _REF_NONE
+        table.append((step, code))
+    return tuple(table)
+
+
+_FAST_XREF_TABLE: tuple[tuple[int, int], ...] = _build_fast_xref_table()
 
 # (class_descriptor, method_name) pairs that are reflection / dynamic-loading sinks.
 REFLECTION_SIGNATURES: frozenset[tuple[str, str]] = frozenset(
@@ -164,7 +199,7 @@ class XrefReport:
             if finding is None:
                 continue
             entry = {
-                "value": s[:256],
+                "value": finding.value[:256],
                 "subcategory": finding.subcategory,
                 "severity": finding.severity,
                 "caller_count": len(callers),
@@ -226,24 +261,147 @@ class XrefBuilder:
     def build_dex(self, dex: DexFile) -> XrefReport:
         """Build a cross-reference report for an already-parsed DexFile."""
         report = XrefReport()
+        self._populate_from_dex(dex, report)
+        return report
+
+    @staticmethod
+    def _populate_from_dex(dex: DexFile, report: XrefReport) -> None:
+        """Zero-allocation 256-opcode bytecode walker indexing directly into ``report``."""
+        string_refs = report.string_refs
+        method_calls = report.method_calls
+        field_refs = report.field_refs
+        type_refs = report.type_refs
+        reflection_calls = report.reflection_calls
+
+        get_string = dex.get_string
+        get_type = dex.get_type_name
+        get_method_full = dex.get_method_full
+        get_field_full = dex.get_field_full
+
+        method_target_cache: dict[int, tuple[str, bool]] = {}
+        field_target_cache: dict[int, str] = {}
+        op_table = _FAST_XREF_TABLE
+        refl_sigs = REFLECTION_SIGNATURES
 
         for cdef in dex.class_defs:
-            if not cdef.class_data:
+            cdata = cdef.class_data
+            if not cdata:
                 continue
-            class_name = dex.get_type_name(cdef.class_idx) or f"class#{cdef.class_idx}"
-            methods = list(cdef.class_data.direct_methods) + list(cdef.class_data.virtual_methods)
-            for method in methods:
-                code_item = method.code_item
-                if code_item is None:
-                    continue
+            class_name = get_type(cdef.class_idx) or f"class#{cdef.class_idx}"
+            for mlist in (cdata.direct_methods, cdata.virtual_methods):
+                for method in mlist:
+                    code_item = method.code_item
+                    if code_item is None or code_item.insns_size <= 0:
+                        continue
 
-                method_name = dex.get_method_name(method.method_idx) or ""
-                caller = CallerRef(class_name=class_name, method_name=method_name)
+                    insns = code_item.insns
+                    limit = min(len(insns), code_item.insns_size * 2)
+                    if limit <= 0:
+                        continue
 
-                instructions = self._decoder.decode(code_item.insns, code_item.insns_size)
-                self._index_instructions(instructions, dex, caller, report)
+                    method_name = dex.get_method_name(method.method_idx) or ""
+                    caller_dict = {"class": class_name, "method": method_name}
 
-        return report
+                    pos = 0
+                    while pos < limit:
+                        op = insns[pos]
+                        if op == 0x00 and pos + 2 <= limit:
+                            b1 = insns[pos + 1]
+                            if b1 == 0x01:
+                                if pos + 8 <= limit:
+                                    cnt = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    pos += min(limit - pos, max(2, (4 + cnt * 2) * 2))
+                                    continue
+                                if pos + 4 <= limit:
+                                    break
+                            elif b1 == 0x02 and pos + 4 <= limit:
+                                cnt = insns[pos + 2] | (insns[pos + 3] << 8)
+                                pos += min(limit - pos, max(2, (2 + cnt * 4) * 2))
+                                continue
+                            elif b1 == 0x03:
+                                if pos + 8 <= limit:
+                                    ew = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    ec = int.from_bytes(insns[pos + 4 : pos + 8], "little")
+                                    data_units = (ec * ew + 1) // 2
+                                    pos += min(limit - pos, max(2, (4 + data_units) * 2))
+                                    continue
+                                if pos + 4 <= limit:
+                                    break
+                            pos += 2
+                            continue
+
+                        step, ref_code = op_table[op]
+                        if ref_code != _REF_NONE:
+                            if ref_code == _REF_METH16:
+                                if pos + 4 <= limit:
+                                    midx = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    m_entry = method_target_cache.get(midx)
+                                    if m_entry is None:
+                                        t_cls, t_name = get_method_full(midx)
+                                        t_full = f"{t_cls or ''}->{t_name or ''}"
+                                        is_refl = bool(
+                                            t_cls and t_name and (t_cls, t_name) in refl_sigs
+                                        )
+                                        m_entry = (t_full, is_refl)
+                                        method_target_cache[midx] = m_entry
+                                    t_full, is_refl = m_entry
+                                    lst = method_calls.get(t_full)
+                                    if lst is None:
+                                        method_calls[t_full] = [caller_dict]
+                                    else:
+                                        lst.append(caller_dict)
+                                    if is_refl:
+                                        reflection_calls.append(
+                                            {
+                                                "caller": caller_dict,
+                                                "target": t_full,
+                                                "offset": pos,
+                                            }
+                                        )
+                            elif ref_code == _REF_FIELD16:
+                                if pos + 4 <= limit:
+                                    fidx = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    f_full = field_target_cache.get(fidx)
+                                    if f_full is None:
+                                        f_cls, f_name = get_field_full(fidx)
+                                        f_full = f"{f_cls or ''}->{f_name or ''}"
+                                        field_target_cache[fidx] = f_full
+                                    lst = field_refs.get(f_full)
+                                    if lst is None:
+                                        field_refs[f_full] = [caller_dict]
+                                    else:
+                                        lst.append(caller_dict)
+                            elif ref_code == _REF_TYPE16:
+                                if pos + 4 <= limit:
+                                    tidx = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    t_val = get_type(tidx)
+                                    if t_val is not None:
+                                        lst = type_refs.get(t_val)
+                                        if lst is None:
+                                            type_refs[t_val] = [caller_dict]
+                                        else:
+                                            lst.append(caller_dict)
+                            elif ref_code == _REF_STR16:
+                                if pos + 4 <= limit:
+                                    sidx = insns[pos + 2] | (insns[pos + 3] << 8)
+                                    s_val = get_string(sidx)
+                                    if s_val is not None:
+                                        lst = string_refs.get(s_val)
+                                        if lst is None:
+                                            string_refs[s_val] = [caller_dict]
+                                        else:
+                                            lst.append(caller_dict)
+                            elif ref_code == _REF_STR32 and pos + 6 <= limit:
+                                sidx = int.from_bytes(insns[pos + 2 : pos + 6], "little")
+                                s_val = get_string(sidx)
+                                if s_val is not None:
+                                    lst = string_refs.get(s_val)
+                                    if lst is None:
+                                        string_refs[s_val] = [caller_dict]
+                                    else:
+                                        lst.append(caller_dict)
+
+                        pos += step
 
     def _index_instructions(
         self,
@@ -295,8 +453,20 @@ class XrefBuilder:
         data = dex_path.read_bytes()
         return self.build(data)
 
+    def build_apk(self, apk_path: Path) -> XrefReport:
+        """Stream all DEX entries in ``apk_path`` in O(1-DEX) memory into one merged XrefReport."""
+        combined = XrefReport()
+        for _dex_name, raw in iter_dex_from_apk(apk_path):
+            try:
+                dex = DexFile.parse(raw)
+            except Exception as exc:
+                log.debug("XrefBuilder.build_apk parse failed: %s", exc)
+                continue
+            self._populate_from_dex(dex, combined)
+        return combined
+
     @staticmethod
-    def merge(reports: list[XrefReport]) -> XrefReport:
+    def merge(reports: Iterable[XrefReport]) -> XrefReport:
         """Merge multiple per-DEX reports into one combined report."""
         merged = XrefReport()
         for report in reports:

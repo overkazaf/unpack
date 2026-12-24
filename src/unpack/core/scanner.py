@@ -17,12 +17,20 @@ from unpack.core.signatures import (
     _PackerSig,
 )
 from unpack.logging_config import get_logger
-from unpack.utils.apk import silence_androguard_logs
+from unpack.utils.apk import (
+    get_package_name,
+    natural_dex_sort_key,
+    resolve_apk_bundle,
+    silence_androguard_logs,
+)
+from unpack.utils.fs import ZipSafetyError
 
 logger = get_logger(__name__)
 
 _MAX_MANIFEST_READ_BYTES = 16 * 1024 * 1024
 _MAX_DEX_SCAN_BYTES = 128 * 1024 * 1024
+_MAX_DEX_SAMPLE_COUNT = 6
+_MAX_DEX_SAMPLE_WINDOW = 16 * 1024 * 1024
 _MAX_SO_SCAN_BYTES = 64 * 1024 * 1024
 _MAX_CERT_SCAN_BYTES = 256 * 1024
 
@@ -81,10 +89,20 @@ class ScanResult:
     strategy_reason: str = ""
     heuristic_anomalies: list[str] = field(default_factory=list)
     risk_score: int = 0
+    packer_complexity_score: int = 0
     detected_frameworks: list[str] = field(default_factory=list)
     native_obfuscators: list[str] = field(default_factory=list)
     confidence_tier: str = "none"
     anti_frida_risk: str = "low"
+
+    def __post_init__(self) -> None:
+        if self.packer_complexity_score == 0 and (
+            self.packer_name is not None
+            or bool(self.native_obfuscators)
+            or bool(self.heuristic_anomalies)
+            or self.risk_score > 10
+        ):
+            self.packer_complexity_score = int(self.risk_score)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -112,6 +130,7 @@ class ScanResult:
         d["strategy_reason"] = self.strategy_reason
         d["heuristic_anomalies"] = self.heuristic_anomalies
         d["risk_score"] = self.risk_score
+        d["packer_complexity_score"] = self.packer_complexity_score
         d["detected_frameworks"] = self.detected_frameworks
         d["native_obfuscators"] = self.native_obfuscators
         d["confidence_tier"] = self.confidence_tier
@@ -289,16 +308,24 @@ def _extract_application_class(apk_zip: zipfile.ZipFile) -> str | None:
         return None
     try:
         silence_androguard_logs()
-        from androguard.core.apk import APK as AndroAPK
+        from androguard.core.axml import AXMLPrinter
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            a = AndroAPK(apk_zip.filename)
-            val = a.get_attribute_value("application", "name")
-            if val:
-                return str(val)
+            xml = AXMLPrinter(manifest_raw).get_xml_obj()
+            if xml is not None:
+                app_el = xml.find("application")
+                if app_el is not None:
+                    ns = "{http://schemas.android.com/apk/res/android}"
+                    val = app_el.get(f"{ns}name") or app_el.get("name")
+                    if val:
+                        pkg = xml.get("package") or ""
+                        sval = str(val)
+                        if sval.startswith(".") and pkg:
+                            return f"{pkg}{sval}"
+                        return sval
     except Exception as exc:
-        logger.debug("Androguard application class extraction failed for %s: %s", apk_zip.filename, exc)
+        logger.debug("AXMLPrinter application class extraction failed for %s: %s", apk_zip.filename, exc)
     return _extract_application_class_binary(apk_zip, raw=manifest_raw)
 
 
@@ -340,6 +367,22 @@ def _count_dex_classes(data: bytes) -> int | None:
         return None
 
 
+def _read_dex_header_prefix(zf: zipfile.ZipFile, entry: str, header_bytes: int = 112) -> tuple[int, bytes] | None:
+    """Read only the first ``header_bytes`` of a DEX ZIP entry without inflating multi-MB payloads."""
+    try:
+        info = zf.getinfo(entry)
+    except KeyError:
+        return None
+    if info.file_size < 0 or info.file_size > _MAX_DEX_SCAN_BYTES:
+        return None
+    try:
+        with zf.open(info, "r") as fp:
+            hdr = fp.read(header_bytes)
+        return info.file_size, hdr
+    except (KeyError, OSError, RuntimeError, zipfile.BadZipFile):
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Cross-platform framework & native obfuscator detection
 # ---------------------------------------------------------------------------
@@ -358,6 +401,114 @@ _OLLVM_MARKERS: tuple[tuple[bytes, str], ...] = (
     (b".hikari", "Hikari-LLVM"),
     (b"Pluto-Obfuscator", "Pluto-LLVM"),
 )
+
+_SECURITY_SO_HINT_KEYWORDS: tuple[str, ...] = (
+    "sec",
+    "protect",
+    "jiagu",
+    "shell",
+    "shield",
+    "guard",
+    "vmp",
+    "dex",
+    "crypt",
+    "auth",
+    "obf",
+    "safe",
+    "bridge",
+    "stub",
+    "pairip",
+    "covault",
+    "liapp",
+)
+
+
+def _extract_symbol_identifiers(sym: str) -> str:
+    """Extract real identifier tokens from Itanium C++ mangled (``_Z...``) or plain C symbols.
+
+    Prevents mangled parameter-type sequences such as ``RVmPv`` (``unsigned long volatile&, void*``)
+    or ``SetJavaVMP7_JavaVM`` (``SetJavaVM(_JavaVM*)``) from false-matching ``"vmp"``.
+    """
+    if not sym.startswith("_Z"):
+        return sym.lower()
+    pos = 2
+    if pos < len(sym) and sym[pos] == "N":
+        pos += 1
+    tokens: list[str] = []
+    n = len(sym)
+    while pos < n:
+        ch = sym[pos]
+        if ch.isdigit():
+            end_num = pos
+            while end_num < n and sym[end_num].isdigit():
+                end_num += 1
+            length = int(sym[pos:end_num])
+            if 0 < length <= n - end_num:
+                tokens.append(sym[end_num : end_num + length].lower())
+                pos = end_num + length
+                continue
+            break
+        if ch == "E":
+            # Reached end of qualified function/method name; remainder is parameter types
+            break
+        pos += 1
+    return " ".join(tokens) if tokens else ""
+
+
+def _is_genuine_vmp_symbol(sym: str) -> bool:
+    ident = _extract_symbol_identifiers(sym)
+    if not ident:
+        return False
+    for explicit in (
+        "vm_interpret",
+        "vminterpret",
+        "bytecode_handler",
+        "vmp_entry",
+        "vmpentry",
+        "runvmp",
+        "vmp_decode",
+        "vm_exec",
+    ):
+        if explicit in ident:
+            return True
+    # Match "vmp" as an identifier token (excluding "javavm" / "llvm")
+    cleaned = ident.replace("javavm", "").replace("llvm", "")
+    return bool(re.search(r"(?:^|[^a-z0-9])vmp(?:$|[^a-z0-9]|[0-9_])|vmp(?:engine|stub|interp|run|exec|vm)", cleaned))
+
+
+def _is_genuine_dex2c_symbol(sym: str) -> bool:
+    ident = _extract_symbol_identifiers(sym)
+    if not ident:
+        return False
+    if any(fp in ident for fp in ("convertjava2c", "java2cpp", "java2char", "java2cstring")):
+        return False
+    return any(tok in ident for tok in ("dex2c", "java2c", "dtcloader"))
+
+
+def _fast_analyze_native_bytes(
+    data: bytes,
+    *,
+    name: str,
+    path: str,
+):
+    """Run NativeAnalyzer's builtin ELF32/ELF64 parser directly without LIEF list(bytes) overhead."""
+    from unpack.analysis.native import NativeAnalyzer, NativeLibInfo
+    from unpack.core.reporting.quality import _shannon_entropy
+
+    na = NativeAnalyzer()
+    info = NativeLibInfo(
+        name=name,
+        path=path or name,
+        abi=path.split("/")[1] if path.startswith("lib/") and path.count("/") >= 2 else "",
+        size_bytes=len(data),
+        entropy=_shannon_entropy(data[: 2 * 1024 * 1024]),
+        is_security_related=any(kw in name.lower() for kw in _SECURITY_SO_HINT_KEYWORDS),
+    )
+    if len(data) >= 52 and data[:4] == b"\x7fELF":
+        info.is_elf = True
+        na._parse_elf_builtin(data, info)
+        na._compute_risk_flags(info)
+    return info
 
 
 def detect_frameworks(
@@ -418,8 +569,19 @@ def _detect_native_obfuscators(
     seen: set[str] = set()
     inspected = 0
 
-    for basename in sorted(so_by_basename):
-        if basename in KNOWN_FRAMEWORK_SOS:
+    # Prioritize known packer SOs & security-named native libraries before alphabetical SDK SOs
+    ordered_basenames = sorted(
+        so_by_basename,
+        key=lambda b: (
+            0
+            if b in known_packer_sos
+            else (1 if any(k in b.lower() for k in _SECURITY_SO_HINT_KEYWORDS) else 2),
+            b.lower(),
+        ),
+    )
+
+    for basename in ordered_basenames:
+        if basename in KNOWN_FRAMEWORK_SOS or basename.lower().startswith("libbugly"):
             continue
         if inspected >= 24:
             break
@@ -458,20 +620,18 @@ def _detect_native_obfuscators(
 
         # 3. Deep ELF / JNI-VMP / DEX2C / OLLVM analysis via NativeAnalyzer
         try:
-            from unpack.analysis.native import NativeAnalyzer
-
-            info = NativeAnalyzer().analyze_bytes(data, name=basename, path=chosen)
+            info = _fast_analyze_native_bytes(data, name=basename, path=chosen)
             if not ollvm_tagged and info.ollvm_indicators:
                 label = f"OLLVM ({basename})"
                 if label not in seen:
                     seen.add(label)
                     findings.append(label)
-            if info.dex2c_indicators:
+            if any(_is_genuine_dex2c_symbol(sym) for sym in info.dex2c_indicators):
                 label = f"DEX2C ({basename})"
                 if label not in seen:
                     seen.add(label)
                     findings.append(label)
-            if info.vmp_indicators:
+            if any(_is_genuine_vmp_symbol(sym) for sym in info.vmp_indicators):
                 label = f"Native-VMP ({basename})"
                 if label not in seen:
                     seen.add(label)
@@ -498,20 +658,25 @@ def _detect_native_obfuscators(
 # ---------------------------------------------------------------------------
 
 
-def _check_so_exports(apk_zip: zipfile.ZipFile, so_entry: str) -> list[str]:
+def _check_so_exports(apk_zips: zipfile.ZipFile | list[zipfile.ZipFile], so_entry: str) -> list[str]:
     indicators: list[str] = []
-    data = _safe_zip_read(apk_zip, so_entry, _MAX_SO_SCAN_BYTES)
+    zfs = [apk_zips] if isinstance(apk_zips, zipfile.ZipFile) else apk_zips
+    data: bytes | None = None
+    for azf in zfs:
+        data = _safe_zip_read(azf, so_entry, _MAX_SO_SCAN_BYTES)
+        if data is not None:
+            break
     if not data:
         return indicators
 
     try:
-        from unpack.analysis.native import NativeAnalyzer
-
-        info = NativeAnalyzer().analyze_bytes(data, name=so_entry.rsplit("/", 1)[-1], path=so_entry)
+        info = _fast_analyze_native_bytes(data, name=so_entry.rsplit("/", 1)[-1], path=so_entry)
         for sym in info.vmp_indicators:
-            indicators.append(f"vmp_export:{sym}")
+            if _is_genuine_vmp_symbol(sym):
+                indicators.append(f"vmp_export:{sym}")
         for sym in info.dex2c_indicators:
-            indicators.append(f"dex2c_export:{sym}")
+            if _is_genuine_dex2c_symbol(sym):
+                indicators.append(f"dex2c_export:{sym}")
     except Exception as exc:
         logger.debug("Native export analysis failed for %s: %s", so_entry, exc)
     return indicators
@@ -645,11 +810,43 @@ class PackerScanner:
 
         with ExitStack() as stack:
             zf = stack.enter_context(zipfile.ZipFile(apk_path, "r"))
-            entries = set(zf.namelist())
+            raw_primary_names = zf.namelist()
+            is_nested_bundle = (
+                "AndroidManifest.xml" not in raw_primary_names
+                and any(not n.endswith("/") and n.lower().endswith(".apk") for n in raw_primary_names)
+            )
+
+            bundle_info = None
+            effective_primary_path = apk_path
+            effective_extras: list[Path] = list(extra_apks) if extra_apks is not None else []
+
+            if is_nested_bundle:
+                try:
+                    bundle_info = stack.enter_context(resolve_apk_bundle(apk_path))
+                except ZipSafetyError as exc:
+                    return ScanResult(details=f"Unsafe APK bundle rejected: {exc}")
+                if bundle_info.is_bundle:
+                    zf.close()
+                    effective_primary_path = bundle_info.base_apk
+                    zf = stack.enter_context(zipfile.ZipFile(effective_primary_path, "r"))
+                    raw_primary_names = zf.namelist()
+                    seen_extra = {effective_primary_path}
+                    merged_splits: list[Path] = []
+                    for sp in [*bundle_info.split_apks, *effective_extras]:
+                        if sp not in seen_extra:
+                            seen_extra.add(sp)
+                            merged_splits.append(sp)
+                    effective_extras = merged_splits
+            elif extra_apks is None:
+                from unpack.utils.apk import find_sibling_splits
+
+                effective_extras = find_sibling_splits(apk_path)
+
+            entries = set(raw_primary_names)
 
             extra_zfs: list[zipfile.ZipFile] = []
-            if extra_apks:
-                for ep in extra_apks:
+            if effective_extras:
+                for ep in effective_extras:
                     try:
                         ezf = stack.enter_context(zipfile.ZipFile(ep, "r"))
                         entries.update(ezf.namelist())
@@ -667,14 +864,29 @@ class PackerScanner:
                 if cls:
                     cached_app_classes.append(cls)
 
-            # Pre-read DEX buffers once (bounded against zip-bombs)
-            dex_blobs: list[tuple[str, bytes]] = []
+            # Pre-read bounded sample of DEX buffers in natural DEX order (classes.dex, classes2.dex, ...)
+            # so 54-DEX super-apps don't buffer 450+ MB in RAM simultaneously.
+            dex_candidates: list[tuple[str, zipfile.ZipFile, int]] = []
+            seen_dex_names: set[str] = set()
             for azf in all_zfs:
                 for e in azf.namelist():
-                    if e.endswith(".dex"):
-                        blob = _safe_zip_read(azf, e, _MAX_DEX_SCAN_BYTES)
-                        if blob is not None:
-                            dex_blobs.append((e, blob))
+                    if e.endswith(".dex") and e not in seen_dex_names:
+                        seen_dex_names.add(e)
+                        try:
+                            fsize = azf.getinfo(e).file_size
+                        except KeyError:
+                            fsize = 0
+                        dex_candidates.append((e, azf, fsize))
+            dex_candidates.sort(key=lambda item: natural_dex_sort_key(item[0]))
+
+            dex_blobs: list[tuple[str, bytes]] = []
+            for idx_d, (e, owner_zf, fsize) in enumerate(dex_candidates):
+                # Always include primary DEXs (up to _MAX_DEX_SAMPLE_COUNT) plus any stub-sized (<256 KB) DEX
+                if idx_d >= _MAX_DEX_SAMPLE_COUNT and fsize >= 256 * 1024:
+                    continue
+                blob = _safe_zip_read(owner_zf, e, _MAX_DEX_SCAN_BYTES)
+                if blob is not None:
+                    dex_blobs.append((e, blob[:_MAX_DEX_SAMPLE_WINDOW]))
 
             # Pre-compute small-DEX heuristic once
             small_dex_info: tuple[int, int] | None = None
@@ -852,6 +1064,7 @@ class PackerScanner:
                     strategy_reason=rec_reason,
                     heuristic_anomalies=anomalies,
                     risk_score=rscore,
+                    packer_complexity_score=rscore if (native_obfuscators or anomalies) else 0,
                     detected_frameworks=frameworks,
                     native_obfuscators=native_obfuscators,
                     confidence_tier="none",
@@ -871,12 +1084,22 @@ class PackerScanner:
                 best_score = scores[best]
                 best_sig = PACKER_SIGNATURES[best]
                 confidence = min(best_score / max_possible, 1.0)
-                protection = self._determine_protection_level(zf, entries, best, cached_app_classes)
+                dims = dim_scores.get(best, {})
+                has_structural_hit = any(
+                    dims.get(dk, 0.0) > 0.0 for dk in ("so_files", "assets", "app_class", "dex_classes")
+                )
+                protection = self._determine_protection_level(
+                    zf,
+                    entries,
+                    best,
+                    cached_app_classes,
+                    all_zfs=all_zfs,
+                    inspect_exports=has_structural_hit,
+                )
                 version = self._detect_version(entries, best, cached_app_classes)
                 version_str = f" {version}" if version else ""
 
                 breakdown = []
-                dims = dim_scores.get(best, {})
                 dim_labels = {
                     "so_files": ("SO files", _WEIGHT_SO),
                     "assets": ("Assets", _WEIGHT_ASSET),
@@ -905,6 +1128,8 @@ class PackerScanner:
                     detected_frameworks=frameworks,
                     native_obfuscators=native_obfuscators,
                 )
+                if not has_structural_hit and confidence < 0.10:
+                    rscore = 15 if not native_obfuscators else 45
                 result = ScanResult(
                     packer_name=best,
                     packer_version=version,
@@ -918,6 +1143,7 @@ class PackerScanner:
                     strategy_reason=rec_reason,
                     heuristic_anomalies=anomalies,
                     risk_score=rscore,
+                    packer_complexity_score=rscore,
                     detected_frameworks=frameworks,
                     native_obfuscators=native_obfuscators,
                     confidence_tier=tier,
@@ -934,6 +1160,9 @@ class PackerScanner:
                     scores,
                     all_matches,
                     cached_app_class=cached_app_classes[0] if cached_app_classes else None,
+                    all_zfs=all_zfs,
+                    primary_apk_path=effective_primary_path,
+                    bundle_info=bundle_info,
                 )
 
             return result
@@ -947,7 +1176,12 @@ class PackerScanner:
         scores: dict[str, float],
         all_matches: dict[str, list[str]],
         cached_app_class: str | None = None,
+        all_zfs: list[zipfile.ZipFile] | None = None,
+        primary_apk_path: Path | None = None,
+        bundle_info: Any = None,
     ) -> None:
+        zfs_for_lookup = all_zfs or [zf]
+        pkg_target = primary_apk_path or apk_path
         result.apk_info = {
             "filename": apk_path.name,
             "size_mb": apk_path.stat().st_size / 1024 / 1024,
@@ -955,10 +1189,12 @@ class PackerScanner:
             "so_count": sum(1 for e in entries if e.endswith(".so")),
             "frameworks": list(result.detected_frameworks),
         }
+        if bundle_info is not None and getattr(bundle_info, "is_bundle", False):
+            result.apk_info["is_bundle"] = True
+            result.apk_info["bundle_format"] = bundle_info.bundle_format
+            result.apk_info["bundle_splits"] = [p.name for p in bundle_info.split_apks]
 
-        from unpack.utils.apk import get_package_name
-
-        result.apk_info["package"] = get_package_name(apk_path) or "unknown"
+        result.apk_info["package"] = get_package_name(pkg_target) or "unknown"
 
         # Group native libs by ABI, and include all ABIs in all_so_by_abi
         so_by_abi: dict[str, list[str]] = {}
@@ -971,21 +1207,23 @@ class PackerScanner:
         result.all_so_files = so_by_abi.get("arm64-v8a", all_sos)
 
         result.all_dex_info = []
-        for e in sorted(entries):
-            if not e.endswith(".dex"):
+        dex_entries = sorted((e for e in entries if e.endswith(".dex")), key=natural_dex_sort_key)
+        for e in dex_entries:
+            hdr_pair: tuple[int, bytes] | None = None
+            for azf in zfs_for_lookup:
+                hdr_pair = _read_dex_header_prefix(azf, e, 112)
+                if hdr_pair is not None:
+                    break
+            if hdr_pair is None:
                 continue
-            try:
-                info = zf.getinfo(e)
-            except KeyError:
-                continue
-            data = _safe_zip_read(zf, e, _MAX_DEX_SCAN_BYTES) or b""
+            fsize, hdr = hdr_pair
             classes = 0
-            if len(data) >= 100 and data[:4] == _DEX_MAGIC:
-                classes = struct.unpack_from("<I", data, 96)[0]
+            if len(hdr) >= 100 and hdr[:4] == _DEX_MAGIC:
+                classes = struct.unpack_from("<I", hdr, 96)[0]
             result.all_dex_info.append(
                 {
                     "name": e,
-                    "size_kb": info.file_size / 1024,
+                    "size_kb": fsize / 1024,
                     "classes": classes,
                 }
             )
@@ -1282,8 +1520,11 @@ class PackerScanner:
                     )
                 return score, matches
 
-        # Also inspect DER/PKCS7 certificate DN strings when present
-        if cert_blobs:
+        # Inspect DER/PKCS7 certificate DN strings ONLY as a corroborating boost
+        # when at least one structural packer indicator (SO/asset/app_class/dex)
+        # already matched, so first-party developer certs (e.g. O=Tencent on QQMusic)
+        # never trigger a bogus packer verdict on clean apps.
+        if cert_blobs and score > 0:
             for cert_entry, cblob in cert_blobs:
                 clow = cblob.decode("latin-1", errors="ignore").lower()
                 for kw in sig.cert_keywords:
@@ -1331,6 +1572,9 @@ class PackerScanner:
         entries: set[str],
         packer: str,
         app_classes: list[str] | None = None,
+        *,
+        all_zfs: list[zipfile.ZipFile] | None = None,
+        inspect_exports: bool = True,
     ) -> ProtectionLevel:
         del app_classes
         sig = PACKER_SIGNATURES.get(packer)
@@ -1356,18 +1600,31 @@ class PackerScanner:
             if vmp_so in so_basenames or vmp_so in asset_relnames:
                 return ProtectionLevel.VMP
 
-        for entry in sorted(entries):
-            if not entry.startswith("lib/") or not entry.endswith(".so"):
-                continue
-            basename = entry.rsplit("/", 1)[-1]
-            if basename in KNOWN_FRAMEWORK_SOS:
-                continue
-            indicators = _check_so_exports(zf, entry)
-            for ind in indicators:
-                if ind.startswith("dex2c_export:"):
-                    return ProtectionLevel.DEX2C
-                if ind.startswith("vmp_export:"):
-                    return ProtectionLevel.VMP
+        rx_list = [re.compile(p) for p in sig.so_regexes]
+        if inspect_exports:
+            zfs_to_search = all_zfs or [zf]
+            packer_owned_sos: list[str] = []
+            for entry in sorted(entries):
+                if not entry.startswith("lib/") or not entry.endswith(".so"):
+                    continue
+                basename = entry.rsplit("/", 1)[-1]
+                if basename in KNOWN_FRAMEWORK_SOS or basename.lower().startswith("libbugly"):
+                    continue
+                if (sig.so_files and basename in sig.so_files) or any(rx.match(basename) for rx in rx_list):
+                    packer_owned_sos.append(entry)
+            # Check exports of matched packer SOs across base + split APKs (one ABI per basename)
+            checked_bases: set[str] = set()
+            for entry in sorted(packer_owned_sos, key=lambda p: (0 if "/arm64-v8a/" in p else 1, p)):
+                base = entry.rsplit("/", 1)[-1]
+                if base in checked_bases:
+                    continue
+                checked_bases.add(base)
+                indicators = _check_so_exports(zfs_to_search, entry)
+                for ind in indicators:
+                    if ind.startswith("dex2c_export:"):
+                        return ProtectionLevel.DEX2C
+                    if ind.startswith("vmp_export:"):
+                        return ProtectionLevel.VMP
 
         if sig.default_protection:
             try:
@@ -1375,7 +1632,6 @@ class PackerScanner:
             except ValueError:
                 pass
 
-        rx_list = [re.compile(p) for p in sig.so_regexes]
         for basename in so_basenames:
             if (sig.so_files and basename in sig.so_files) or any(rx.match(basename) for rx in rx_list):
                 return ProtectionLevel.FUNCTION_EXTRACTION

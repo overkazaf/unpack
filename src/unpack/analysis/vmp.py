@@ -21,9 +21,15 @@ from typing import Any
 
 from unpack.analysis.disasm import FULL_FORMAT_SIZES, FULL_OPCODE_TABLE
 from unpack.logging_config import get_logger
-from unpack.repair.dex_parser import CodeItem, DexFile
+from unpack.repair.dex_parser import CodeItem, DexFile, iter_dex_from_apk
 
 log = get_logger(__name__)
+
+# Precomputed byte-step table (0 for undefined opcodes) for fast boundary walking
+_OP_BYTE_STEPS: tuple[int, ...] = tuple(
+    FULL_FORMAT_SIZES[FULL_OPCODE_TABLE[op][1]] * 2 if op in FULL_OPCODE_TABLE else 0
+    for op in range(256)
+)
 
 # Dalvik 35c & 3rc invoke opcodes (method_idx always sits at code unit 1 = byte offset +2)
 INVOKE_VIRTUAL = 0x6E
@@ -193,7 +199,7 @@ class VmpDetector:
         if method_name in ("<init>", "<clinit>"):
             return MethodClassification.NORMAL
 
-        if insns_size > 1 and len(insns) > 0 and all(b == 0 for b in insns):
+        if insns_size > 1 and insns and insns[0] == 0 and not any(insns):
             return MethodClassification.NOP
 
         is_framework = (
@@ -225,7 +231,7 @@ class VmpDetector:
 
     def _is_framework_class(self, type_descriptor: str) -> bool:
         clean = type_descriptor.strip("L;").replace("/", ".")
-        return any(clean.startswith(prefix) for prefix in self.FRAMEWORK_PREFIXES)
+        return clean.startswith(self.FRAMEWORK_PREFIXES)
 
     def _is_parameterized_native_vmp_shim(
         self, insns: bytes, insns_size: int, native_fan_in: int
@@ -238,15 +244,12 @@ class VmpDetector:
         invoke_count = 0
         has_const = False
         has_return = False
+        steps = _OP_BYTE_STEPS
 
         while pos + 2 <= limit:
             op = insns[pos]
-            entry = FULL_OPCODE_TABLE.get(op)
-            if entry is None:
-                return False
-            _mnem, fmt, _ref = entry
-            width = FULL_FORMAT_SIZES[fmt]
-            if pos + width * 2 > limit:
+            step = steps[op]
+            if step == 0 or pos + step > limit:
                 return False
 
             if op in INVOKE_OPCODES:
@@ -262,22 +265,26 @@ class VmpDetector:
                 # Any branch, field access, arithmetic, or throw disqualifies a pure VMP shim
                 return False
 
-            pos += width * 2
+            pos += step
 
         if invoke_count != 1 or not has_return:
             return False
         return has_const or native_fan_in >= 2
 
     def _scan(self, insns: bytes, insns_size: int) -> tuple[bool, int, int | None]:
-        """Scan code-unit-aligned opcode bytes for ultra-short <=3-unit bodies."""
+        """Walk real Dalvik instruction boundaries for ultra-short <=3-unit bodies."""
         has_invoke = False
         non_trivial_ops = 0
         invoke_offset: int | None = None
 
         limit = min(len(insns), insns_size * 2)
         offset = 0
+        steps = _OP_BYTE_STEPS
         while offset < limit:
             opcode = insns[offset]
+            step = steps[opcode]
+            if step == 0 or offset + step > limit:
+                return False, self.MAX_NON_TRIVIAL_OPS + 1, None
             if opcode in INVOKE_OPCODES:
                 has_invoke = True
                 if invoke_offset is None:
@@ -287,7 +294,7 @@ class VmpDetector:
                 pass
             else:
                 non_trivial_ops += 1
-            offset += 2
+            offset += step
 
         return has_invoke, non_trivial_ops, invoke_offset
 
@@ -300,22 +307,22 @@ class VmpDetector:
             idx_off = invoke_offset + 2
             if idx_off + 2 > len(insns):
                 return None
-            return int.from_bytes(insns[idx_off : idx_off + 2], "little")
+            return insns[idx_off] | (insns[idx_off + 1] << 8)
 
         # Format-aware walk for multi-instruction parameterized shims
         limit = min(len(insns), insns_size * 2)
         pos = 0
+        steps = _OP_BYTE_STEPS
         while pos + 2 <= limit:
             op = insns[pos]
             if op in INVOKE_OPCODES:
                 if pos + 4 <= limit:
-                    return int.from_bytes(insns[pos + 2 : pos + 4], "little")
+                    return insns[pos + 2] | (insns[pos + 3] << 8)
                 return None
-            entry = FULL_OPCODE_TABLE.get(op)
-            if entry is None:
+            step = steps[op]
+            if step == 0:
                 break
-            width = FULL_FORMAT_SIZES[entry[1]]
-            pos += width * 2
+            pos += step
         return None
 
     def _invoke_target(self, insns: bytes, insns_size: int) -> int | None:
@@ -324,188 +331,264 @@ class VmpDetector:
     @staticmethod
     def _detect_cff_switch(insns: bytes, insns_size: int) -> int:
         """Return switch case count if method exhibits OLLVM/Java control-flow flattening, else 0."""
-        if insns_size < 24:
+        # Fast C-level memmem pre-check: switch payloads start with little-endian 0x0100 (\x00\x01)
+        # or 0x0200 (\x00\x02). Skips ~98.5% of normal methods in <30ns.
+        if insns_size < 24 or (b"\x00\x01" not in insns and b"\x00\x02" not in insns):
             return 0
         limit = min(len(insns), insns_size * 2)
         pos = 0
         max_switch_cases = 0
         backward_branches = 0
+        steps = _OP_BYTE_STEPS
 
         while pos + 2 <= limit:
-            unit0 = int.from_bytes(insns[pos : pos + 2], "little")
-            if unit0 == 0x0100 and pos + 8 <= limit:
-                cnt = int.from_bytes(insns[pos + 2 : pos + 4], "little")
-                max_switch_cases = max(max_switch_cases, cnt)
-                pos += max(8, (4 + cnt * 2) * 2)
-                continue
-            if unit0 == 0x0200 and pos + 4 <= limit:
-                cnt = int.from_bytes(insns[pos + 2 : pos + 4], "little")
-                max_switch_cases = max(max_switch_cases, cnt)
-                pos += max(4, (2 + cnt * 4) * 2)
-                continue
-            if unit0 == 0x0300 and pos + 8 <= limit:
-                ew = int.from_bytes(insns[pos + 2 : pos + 4], "little")
-                ec = int.from_bytes(insns[pos + 4 : pos + 8], "little")
-                pos += max(8, (4 + (ec * ew + 1) // 2) * 2)
-                continue
-
-            op = insns[pos]
-            entry = FULL_OPCODE_TABLE.get(op)
-            if entry is None:
+            b0 = insns[pos]
+            if b0 == 0x00:
+                b1 = insns[pos + 1]
+                if b1 == 0x01 and pos + 8 <= limit:
+                    cnt = insns[pos + 2] | (insns[pos + 3] << 8)
+                    if cnt > max_switch_cases:
+                        max_switch_cases = cnt
+                    pos += max(8, (4 + cnt * 2) * 2)
+                    continue
+                if b1 == 0x02 and pos + 4 <= limit:
+                    cnt = insns[pos + 2] | (insns[pos + 3] << 8)
+                    if cnt > max_switch_cases:
+                        max_switch_cases = cnt
+                    pos += max(4, (2 + cnt * 4) * 2)
+                    continue
+                if b1 == 0x03 and pos + 8 <= limit:
+                    ew = insns[pos + 2] | (insns[pos + 3] << 8)
+                    ec = int.from_bytes(insns[pos + 4 : pos + 8], "little")
+                    pos += max(8, (4 + (ec * ew + 1) // 2) * 2)
+                    continue
                 pos += 2
                 continue
-            fmt = entry[1]
-            width = FULL_FORMAT_SIZES[fmt]
+
+            step = steps[b0]
+            if step == 0:
+                pos += 2
+                continue
             if (
-                (op == 0x28 and pos + 2 <= limit and (insns[pos + 1] & 0x80))
-                or (op == 0x29 and pos + 4 <= limit and (insns[pos + 3] & 0x80))
-                or (op == 0x2A and pos + 6 <= limit and (insns[pos + 5] & 0x80))
+                (b0 == 0x28 and (insns[pos + 1] & 0x80))
+                or (b0 == 0x29 and pos + 4 <= limit and (insns[pos + 3] & 0x80))
+                or (b0 == 0x2A and pos + 6 <= limit and (insns[pos + 5] & 0x80))
             ):
                 backward_branches += 1
-            pos += width * 2
+            pos += step
 
         return max_switch_cases if (max_switch_cases >= 8 and backward_branches >= 2) else 0
 
-    def analyze_dex(self, dex_data: bytes) -> VmpReport:
-        """Classify every method in a single DEX blob and summarize JNI/VMP/CFF traits."""
+    def analyze_parsed_dex(self, dex: DexFile) -> VmpReport:
+        """Classify every method in an already-parsed :class:`DexFile`."""
         report = VmpReport()
 
-        try:
-            dex = DexFile.parse(dex_data)
-        except Exception as exc:
-            log.debug("VmpDetector.analyze_dex parse failed: %s", exc)
-            return report
-
-        # Pre-pass: collect ACC_NATIVE method indices, JNI RegisterNatives bridge classes,
-        # and native dispatcher fan-in counts across short candidate stubs.
+        # Pre-pass 1: collect ACC_NATIVE method indices and JNI RegisterNatives bridge classes
         native_method_idxs: set[int] = set()
         native_fan_in: dict[int, int] = {}
 
         for cdef in dex.class_defs:
-            if not cdef.class_data:
+            cdata = cdef.class_data
+            if not cdata:
                 continue
-            class_name = dex.get_type_name(cdef.class_idx) or f"class#{cdef.class_idx}"
-            methods = list(cdef.class_data.direct_methods) + list(cdef.class_data.virtual_methods)
             cls_has_native = False
-            cls_loads_lib = False
-            for m in methods:
+            for m in cdata.direct_methods:
                 if m.access_flags & 0x0100:
                     native_method_idxs.add(m.method_idx)
                     report.native_method_count += 1
                     cls_has_native = True
-                if (
-                    m.code_item
-                    and dex.get_method_name(m.method_idx) == "<clinit>"
-                    and self._calls_load_library(m.code_item, dex)
-                ):
-                    cls_loads_lib = True
-            if cls_has_native and cls_loads_lib:
-                report.jni_bridge_classes.append(class_name)
+            for m in cdata.virtual_methods:
+                if m.access_flags & 0x0100:
+                    native_method_idxs.add(m.method_idx)
+                    report.native_method_count += 1
+                    cls_has_native = True
+            if cls_has_native:
+                for m in cdata.direct_methods:
+                    if (
+                        m.code_item is not None
+                        and (m.access_flags & 0x0008) != 0
+                        and dex.get_method_name(m.method_idx) == "<clinit>"
+                        and self._calls_load_library(m.code_item, dex)
+                    ):
+                        class_name = dex.get_type_name(cdef.class_idx) or f"class#{cdef.class_idx}"
+                        report.jni_bridge_classes.append(class_name)
+                        break
 
-        for cdef in dex.class_defs:
-            if not cdef.class_data:
-                continue
-            methods = list(cdef.class_data.direct_methods) + list(cdef.class_data.virtual_methods)
-            for m in methods:
-                ci = m.code_item
-                if ci and 0 < ci.insns_size <= self.MAX_NATIVE_BRIDGE_STUB_UNITS:
-                    t_idx = self.first_invoke_target(ci.insns, ci.insns_size)
-                    if t_idx is not None and t_idx in native_method_idxs:
-                        native_fan_in[t_idx] = native_fan_in.get(t_idx, 0) + 1
-
-        # Main classification pass
-        for cdef in dex.class_defs:
-            if not cdef.class_data:
-                continue
-            class_name = dex.get_type_name(cdef.class_idx) or f"class#{cdef.class_idx}"
-            methods = list(cdef.class_data.direct_methods) + list(cdef.class_data.virtual_methods)
-            for method in methods:
-                code_item: CodeItem | None = method.code_item
-                if code_item is None:
+        # Pre-pass 2: compute fan-in ONLY when the DEX actually declares ACC_NATIVE methods
+        max_bridge_units = self.MAX_NATIVE_BRIDGE_STUB_UNITS
+        if native_method_idxs:
+            for cdef in dex.class_defs:
+                cdata = cdef.class_data
+                if not cdata:
                     continue
+                for mlist in (cdata.direct_methods, cdata.virtual_methods):
+                    for m in mlist:
+                        ci = m.code_item
+                        if ci is not None and 0 < ci.insns_size <= max_bridge_units:
+                            t_idx = self.first_invoke_target(ci.insns, ci.insns_size)
+                            if t_idx is not None and t_idx in native_method_idxs:
+                                native_fan_in[t_idx] = native_fan_in.get(t_idx, 0) + 1
 
-                report.total_methods += 1
-                method_name = dex.get_method_name(method.method_idx) or ""
+        # Main classification pass (lazy symbol resolution on normal >16-unit methods)
+        detect_cff = self._detect_cff_switch
+        for cdef in dex.class_defs:
+            cdata = cdef.class_data
+            if not cdata:
+                continue
+            resolved_cls_name: str | None = None
+            for mlist in (cdata.direct_methods, cdata.virtual_methods):
+                for method in mlist:
+                    code_item: CodeItem | None = method.code_item
+                    if code_item is None:
+                        continue
 
-                target_cls: str | None = None
-                target_meth: str | None = None
-                target_is_native = False
-                fan_in = 0
-                if 0 < code_item.insns_size <= self.MAX_NATIVE_BRIDGE_STUB_UNITS:
-                    target_idx = self._invoke_target(code_item.insns, code_item.insns_size)
-                    if target_idx is not None:
-                        target_cls, target_meth = dex.get_method_full(target_idx)
-                        target_is_native = target_idx in native_method_idxs
-                        fan_in = native_fan_in.get(target_idx, 0)
+                    report.total_methods += 1
+                    insns = code_item.insns
+                    insns_size = code_item.insns_size
 
-                classification = self.classify_insns(
-                    code_item.insns,
-                    code_item.insns_size,
-                    method_name=method_name,
-                    invoke_target_class=target_cls,
-                    invoke_target_is_native=target_is_native,
-                    native_fan_in=fan_in,
-                )
+                    # Fast path: >16 units and non-zero leading byte is guaranteed NORMAL
+                    if insns_size > max_bridge_units and insns and insns[0] != 0:
+                        report.normal_count += 1
+                        if len(report.cff_suspects) < 50:
+                            cff_cases = detect_cff(insns, insns_size)
+                            if cff_cases > 0:
+                                if resolved_cls_name is None:
+                                    resolved_cls_name = (
+                                        dex.get_type_name(cdef.class_idx)
+                                        or f"class#{cdef.class_idx}"
+                                    )
+                                m_name = dex.get_method_name(method.method_idx) or ""
+                                report.cff_suspects.append(
+                                    {
+                                        "class_name": resolved_cls_name,
+                                        "method_name": m_name,
+                                        "method_idx": method.method_idx,
+                                        "switch_cases": cff_cases,
+                                        "insns_size": insns_size,
+                                    }
+                                )
+                        continue
 
-                if classification == MethodClassification.NORMAL:
-                    report.normal_count += 1
-                    cff_cases = self._detect_cff_switch(code_item.insns, code_item.insns_size)
-                    if cff_cases > 0 and len(report.cff_suspects) < 50:
-                        report.cff_suspects.append(
-                            {
-                                "class_name": class_name,
-                                "method_name": method_name,
-                                "method_idx": method.method_idx,
-                                "switch_cases": cff_cases,
-                                "insns_size": code_item.insns_size,
-                            }
+                    method_name = dex.get_method_name(method.method_idx) or ""
+                    target_cls: str | None = None
+                    target_meth: str | None = None
+                    target_is_native = False
+                    fan_in = 0
+                    if 0 < insns_size <= max_bridge_units:
+                        target_idx = self._invoke_target(insns, insns_size)
+                        if target_idx is not None:
+                            target_cls, target_meth = dex.get_method_full(target_idx)
+                            target_is_native = target_idx in native_method_idxs
+                            fan_in = native_fan_in.get(target_idx, 0)
+
+                    classification = self.classify_insns(
+                        insns,
+                        insns_size,
+                        method_name=method_name,
+                        invoke_target_class=target_cls,
+                        invoke_target_is_native=target_is_native,
+                        native_fan_in=fan_in,
+                    )
+
+                    if classification == MethodClassification.NORMAL:
+                        report.normal_count += 1
+                        if len(report.cff_suspects) < 50:
+                            cff_cases = detect_cff(insns, insns_size)
+                            if cff_cases > 0:
+                                if resolved_cls_name is None:
+                                    resolved_cls_name = (
+                                        dex.get_type_name(cdef.class_idx)
+                                        or f"class#{cdef.class_idx}"
+                                    )
+                                report.cff_suspects.append(
+                                    {
+                                        "class_name": resolved_cls_name,
+                                        "method_name": method_name,
+                                        "method_idx": method.method_idx,
+                                        "switch_cases": cff_cases,
+                                        "insns_size": insns_size,
+                                    }
+                                )
+                        continue
+                    if classification == MethodClassification.NOP:
+                        report.nop_count += 1
+                        continue
+
+                    if resolved_cls_name is None:
+                        resolved_cls_name = (
+                            dex.get_type_name(cdef.class_idx) or f"class#{cdef.class_idx}"
                         )
-                    continue
-                if classification == MethodClassification.NOP:
-                    report.nop_count += 1
-                    continue
+                    report.vmp_count += 1
+                    caller = f"{resolved_cls_name}->{method_name}"
 
-                report.vmp_count += 1
-                caller = f"{class_name}->{method_name}"
+                    target_name = ""
+                    if target_cls or target_meth:
+                        target_name = f"{target_cls or ''}->{target_meth or ''}"
 
-                target_name = ""
-                if target_cls or target_meth:
-                    target_name = f"{target_cls or ''}->{target_meth or ''}"
+                    report.vmp_methods.append(
+                        {
+                            "class_name": resolved_cls_name,
+                            "method_name": method_name,
+                            "method_idx": method.method_idx,
+                            "insns_size": insns_size,
+                            "target": target_name,
+                        }
+                    )
 
-                report.vmp_methods.append(
-                    {
-                        "class_name": class_name,
-                        "method_name": method_name,
-                        "method_idx": method.method_idx,
-                        "insns_size": code_item.insns_size,
-                        "target": target_name,
-                    }
-                )
-
-                if target_name:
-                    report.call_graph.append({"caller": caller, "callee": target_name})
+                    if target_name:
+                        report.call_graph.append({"caller": caller, "callee": target_name})
 
         return report
 
+    def analyze_dex(self, dex_data: bytes) -> VmpReport:
+        """Classify every method in a single DEX blob and summarize JNI/VMP/CFF traits."""
+        try:
+            dex = DexFile.parse(dex_data)
+        except Exception as exc:
+            log.debug("VmpDetector.analyze_dex parse failed: %s", exc)
+            return VmpReport()
+        return self.analyze_parsed_dex(dex)
+
+    def analyze_apk(self, apk_path: Path) -> VmpReport:
+        """Stream all DEX entries in ``apk_path`` in O(1-DEX) memory and aggregate VMP traits."""
+        merged = VmpReport()
+        seen_bridges: set[str] = set()
+        for dex_name, raw in iter_dex_from_apk(apk_path):
+            rep = self.analyze_dex(raw)
+            merged.total_methods += rep.total_methods
+            merged.normal_count += rep.normal_count
+            merged.nop_count += rep.nop_count
+            merged.vmp_count += rep.vmp_count
+            merged.native_method_count += rep.native_method_count
+            merged.vmp_methods.extend({**m, "dex_file": dex_name} for m in rep.vmp_methods)
+            merged.call_graph.extend({**c, "dex_file": dex_name} for c in rep.call_graph)
+            for bridge in rep.jni_bridge_classes:
+                if bridge not in seen_bridges:
+                    seen_bridges.add(bridge)
+                    merged.jni_bridge_classes.append(bridge)
+            if len(merged.cff_suspects) < 50:
+                rem = 50 - len(merged.cff_suspects)
+                merged.cff_suspects.extend(rep.cff_suspects[:rem])
+        return merged
+
     @staticmethod
     def _calls_load_library(ci: CodeItem, dex: DexFile) -> bool:
-        limit = min(len(ci.insns), ci.insns_size * 2)
+        insns = ci.insns
+        limit = min(len(insns), ci.insns_size * 2)
         pos = 0
+        steps = _OP_BYTE_STEPS
         while pos + 2 <= limit:
-            op = ci.insns[pos]
+            op = insns[pos]
             if op in INVOKE_OPCODES and pos + 4 <= limit:
-                midx = int.from_bytes(ci.insns[pos + 2 : pos + 4], "little")
+                midx = insns[pos + 2] | (insns[pos + 3] << 8)
                 cls_name, m_name = dex.get_method_full(midx)
                 if cls_name in ("Ljava/lang/System;", "Ljava/lang/Runtime;") and m_name in (
                     "loadLibrary",
                     "load",
                 ):
                     return True
-            entry = FULL_OPCODE_TABLE.get(op)
-            if entry is None:
-                pos += 2
-            else:
-                pos += FULL_FORMAT_SIZES[entry[1]] * 2
+            step = steps[op]
+            pos += step if step > 0 else 2
         return False
 
     def analyze_file(self, dex_path: Path) -> VmpReport:

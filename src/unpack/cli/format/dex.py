@@ -338,6 +338,17 @@ def print_inspect_apk(
         )
 
     if dex_files:
+        import re as _re
+
+        def _dex_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+            base = str(entry.get("name") or "").strip().rsplit("/", 1)[-1]
+            m = _re.match(r"^classes(\d*)\.dex$", base, _re.IGNORECASE)
+            if m:
+                return (0, int(m.group(1)) if m.group(1) else 1, "")
+            parts = tuple(int(x) if x.isdigit() else x.lower() for x in _re.split(r"(\d+)", base) if x)
+            return (1, 0, parts)
+
+        sorted_dex = sorted(dex_files, key=_dex_key)
         dex_rows = [
             [
                 safe(d.get("name") or ""),
@@ -345,7 +356,7 @@ def print_inspect_apk(
                 f"{int(d.get('classes') or d.get('class_count') or 0):,}",
                 f"{int(d.get('methods') or d.get('method_count') or 0):,}",
             ]
-            for d in dex_files[:20]
+            for d in sorted_dex[:20]
         ]
         render_table(
             console,
@@ -356,7 +367,8 @@ def print_inspect_apk(
                 (t("fmt.col.methods", eff), {"justify": "right"}),
             ],
             dex_rows,
-            title=t("fmt.title.embedded_dex", eff, count=len(dex_files)),
+            title=t("fmt.title.embedded_dex", eff, count=len(sorted_dex)),
+            caption=t("fmt.showing_n_of", eff, shown=20, total=len(sorted_dex)) if len(sorted_dex) > 20 else None,
         )
 
 

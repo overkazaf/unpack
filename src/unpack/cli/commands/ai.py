@@ -410,7 +410,7 @@ def ai_analyze(
                 from unpack.core.scanner import PackerScanner
 
                 scan_d = PackerScanner().scan(target, verbose=True).to_verbose_dict()
-                if target.is_file() and target.suffix.lower() == ".apk":
+                if common.is_apk_archive_path(target):
                     inspect_d = common.inspect_apk_dict(target)
                 result = analyzer.analyze_scan(scan_d, inspect=inspect_d, lang=eff)
 
@@ -426,12 +426,12 @@ def ai_analyze(
                 from unpack.analysis.vmp import VmpDetector
 
                 native_libs: list[dict[str, Any]] | None = None
-                dex_blobs = common.load_dex_blobs(
+                dex_stream = common.iter_dex_blobs(
                     target,
                     json_stdout=json_stdout,
                     plain_stderr=md_stdout,
                 )
-                if target.is_file() and target.suffix.lower() == ".apk":
+                if common.is_apk_archive_path(target):
                     inspect_d = common.inspect_apk_dict(target)
                     native_libs = inspect_d.get("native_libs") or []
 
@@ -439,7 +439,7 @@ def ai_analyze(
                 tot = norm = nops = vmps = 0
                 v_methods: list[dict[str, Any]] = []
                 c_graph: list[dict[str, Any]] = []
-                for fname, blob in dex_blobs:
+                for fname, blob in dex_stream:
                     vr = det.analyze_dex(blob)
                     tot += vr.total_methods
                     norm += vr.normal_count
@@ -470,13 +470,16 @@ def ai_analyze(
 
                 cls_name, meth_name = parsed_method
                 disasm_dict: dict[str, Any] | None = None
-                dex_blobs = common.load_dex_blobs(
+                dex_stream = common.iter_dex_blobs(
                     target,
                     json_stdout=json_stdout,
                     plain_stderr=md_stdout,
                 )
-                for dex_name, blob in dex_blobs:
-                    md = DexInspector.from_bytes(blob, name=dex_name).disassemble_method(cls_name, meth_name)
+                for dex_name, blob in dex_stream:
+                    try:
+                        md = DexInspector.from_bytes(blob, name=dex_name).disassemble_method(cls_name, meth_name)
+                    except Exception:
+                        continue
                     if md is not None:
                         disasm_dict = md.to_dict()
                         break
@@ -519,7 +522,7 @@ def ai_analyze(
             if target.is_file():
                 sha = file_sha256(target)
                 size_b = target.stat().st_size
-            kind = "apk" if target.suffix.lower() == ".apk" else "dex"
+            kind = "apk" if target.suffix.lower() in common.APK_ARCHIVE_EXTS else "dex"
             saved_sample = store.save_sample(
                 save_workspace,
                 {

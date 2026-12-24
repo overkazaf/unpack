@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import struct
@@ -41,14 +42,93 @@ EXIT_NOT_FOUND = 5
 CONFIDENCE_HIDE_THRESHOLD = 0.1
 CONFIDENCE_POSSIBLE_THRESHOLD = 0.2
 
-_APK_DEX_RE = re.compile(r"^classes\d*\.dex$")
+APK_ARCHIVE_EXTS: frozenset[str] = frozenset({".apk", ".apks", ".xapk"})
+_APK_DEX_RE = re.compile(r"^classes(\d*)\.dex$", re.IGNORECASE)
+_NATURAL_CHUNK_RE = re.compile(r"(\d+)")
 _MAX_SINGLE_DEX_BYTES = 128 * 1024 * 1024
-_MAX_TOTAL_DEX_BYTES = 512 * 1024 * 1024
+_MAX_SPLIT_APK_BYTES = 512 * 1024 * 1024
+_MAX_TOTAL_DEX_BYTES = 2 * 1024 * 1024 * 1024
 
 # ── Runtime console state (re-initialized per invocation) ────────────────────
 console = create_console(stderr=False)
 err_console = create_console(stderr=True)
 _QUIET = False
+
+
+def is_apk_archive_path(path: Path) -> bool:
+    """Return True if ``path`` is an existing file with an APK or split-APK bundle suffix."""
+    return path.is_file() and path.suffix.lower() in APK_ARCHIVE_EXTS
+
+
+def dex_natural_sort_key(name: str) -> tuple[Any, ...]:
+    """Natural sort key ordering ``classes.dex, classes2.dex, ..., classes10.dex`` numerically."""
+    raw = str(name or "").strip()
+    split_prefix = ""
+    base = raw.rsplit("/", 1)[-1]
+    if "__" in base:
+        cand_prefix, cand_base = base.split("__", 1)
+        if cand_base.lower().endswith(".dex"):
+            split_prefix = cand_prefix.lower()
+            base = cand_base
+
+    tier_prefix = 0 if not split_prefix else 1
+    m = _APK_DEX_RE.match(base)
+    if m:
+        idx = int(m.group(1)) if m.group(1) else 1
+        return (tier_prefix, split_prefix, 0, idx, "")
+
+    chunks: tuple[int | str, ...] = tuple(
+        int(tok) if tok.isdigit() else tok.lower()
+        for tok in _NATURAL_CHUNK_RE.split(base)
+        if tok
+    )
+    return (tier_prefix, split_prefix, 1, 0, chunks)
+
+
+def _split_apk_member_sort_key(member_name: str) -> tuple[int, str]:
+    base = member_name.rsplit("/", 1)[-1].lower()
+    if base in ("base.apk", "base-master.apk"):
+        return (0, base)
+    if base.startswith(("config.", "split_config.")):
+        return (3, base)
+    if base.startswith("split_"):
+        return (2, base)
+    return (1, base)
+
+
+def _is_safe_archive_member(name: str) -> bool:
+    if not name or "\x00" in name or name.endswith("/") or name.startswith(("/", "\\")):
+        return False
+    norm = name.replace("\\", "/")
+    parts = norm.split("/")
+    return ".." not in parts and "__MACOSX" not in parts
+
+
+def _read_bounded_zip_stream(
+    zf: zipfile.ZipFile,
+    member: str,
+    max_bytes: int,
+    *,
+    target: Path,
+    eff: str,
+    label: str = "DEX entry",
+) -> bytes:
+    """Stream a ZIP member in 64 KiB chunks to defeat spoofed-header deflate zip-bombs."""
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(member, "r") as fp:
+        while True:
+            buf = fp.read(64 * 1024)
+            if not buf:
+                break
+            total += len(buf)
+            if total > max_bytes:
+                raise ApkValidationError(
+                    f"{label} `{member}` exceeds safety limit ({max_bytes // (1024 * 1024)} MB).",
+                    hint=t("err.corrupt_apk_hint", eff, path=target),
+                )
+            chunks.append(buf)
+    return b"".join(chunks)
 
 
 def configure_consoles(*, no_color: bool = False, quiet: bool = False) -> None:
@@ -87,13 +167,14 @@ def gate_low_confidence(result: Any, verbose: bool) -> Any:
 
 
 def discover_dex_paths(target: Path) -> list[Path]:
-    """Return a single DEX path or sorted non-derived DEX files from a directory."""
+    """Return a single DEX path or naturally sorted non-derived DEX files from a directory."""
     if target.is_dir():
-        return [
+        candidates = [
             p
-            for p in sorted(target.glob("*.dex"))
+            for p in target.glob("*.dex")
             if "_repaired" not in p.stem and "_merged" not in p.stem
         ]
+        return sorted(candidates, key=lambda p: dex_natural_sort_key(p.name))
     return [target]
 
 
@@ -119,54 +200,177 @@ def parse_method_spec(spec: str | None) -> tuple[str, str] | None:
     return cls_part, meth_part
 
 
-def load_dex_blobs(
+def count_dex_blobs(target: Path) -> int:
+    """Return the number of DEX entries in ``target`` without loading full DEX payloads into RAM."""
+    if not target.exists():
+        return 0
+    if is_apk_archive_path(target):
+        if not zipfile.is_zipfile(target):
+            return 0
+        try:
+            with zipfile.ZipFile(target, "r") as zf:
+                names = zf.namelist()
+                top_dex = [n for n in names if _APK_DEX_RE.match(n)]
+                if top_dex:
+                    return len(top_dex)
+                nested_apks = sorted(
+                    (n for n in names if _is_safe_archive_member(n) and n.lower().endswith(".apk")),
+                    key=_split_apk_member_sort_key,
+                )
+                count = 0
+                for apk_member in nested_apks:
+                    info = zf.getinfo(apk_member)
+                    if info.file_size > _MAX_SPLIT_APK_BYTES:
+                        continue
+                    try:
+                        raw_apk = _read_bounded_zip_stream(
+                            zf, apk_member, _MAX_SPLIT_APK_BYTES, target=target, eff="en", label="Split APK"
+                        )
+                        with zipfile.ZipFile(io.BytesIO(raw_apk), "r") as inner_zf:
+                            count += sum(1 for n in inner_zf.namelist() if _APK_DEX_RE.match(n))
+                    except (zipfile.BadZipFile, ApkValidationError):
+                        continue
+                return count
+        except (zipfile.BadZipFile, OSError):
+            return 0
+    paths = discover_dex_paths(target)
+    if not paths and target.is_dir():
+        paths = sorted(target.glob("*.dex"), key=lambda p: dex_natural_sort_key(p.name))
+    return len(paths)
+
+
+def iter_dex_blobs(
     target: Path,
     *,
     json_stdout: bool = False,
     plain_stderr: bool = False,
-) -> list[tuple[str, bytes]]:
-    """Load ``(dex_name, raw_bytes)`` pairs from an APK archive, DEX file, or DEX directory."""
+) -> Iterator[tuple[str, bytes]]:
+    """Stream ``(dex_name, raw_bytes)`` one DEX at a time in natural order (``O(1-DEX)`` peak RAM).
+
+    Supports standard ``.apk`` archives, ``.apks`` / ``.xapk`` split-APK bundles, single ``.dex``
+    / ``.cdex`` binaries, and directories of DEX files with a 128 MiB per-entry streaming zip-bomb
+    guard and a 2 GiB cumulative archive guard.
+    """
     eff = get_lang()
     if not target.exists():
         fail_missing("Path", target, json_stdout=json_stdout, plain_stderr=plain_stderr)
 
-    if target.is_file() and target.suffix.lower() == ".apk":
+    if is_apk_archive_path(target):
         if not zipfile.is_zipfile(target):
             raise ApkValidationError(
                 t("err.corrupt_apk", eff, path=target),
                 hint=t("err.corrupt_apk_hint", eff, path=target),
             )
-        blobs: list[tuple[str, bytes]] = []
-        total_read = 0
-        with zipfile.ZipFile(target, "r") as zf:
-            names = sorted(n for n in zf.namelist() if _APK_DEX_RE.match(n))
-            for name in names:
-                with zf.open(name, "r") as fp:
-                    chunk = fp.read(_MAX_SINGLE_DEX_BYTES + 1)
-                if len(chunk) > _MAX_SINGLE_DEX_BYTES:
-                    raise ApkValidationError(
-                        f"DEX entry `{name}` exceeds safety limit ({_MAX_SINGLE_DEX_BYTES // (1024 * 1024)} MB).",
-                        hint=t("err.corrupt_apk_hint", eff, path=target),
+        with zipfile.ZipFile(target, "r") as probe_zf:
+            all_members = probe_zf.namelist()
+            top_dex_names = sorted(
+                (n for n in all_members if _APK_DEX_RE.match(n)),
+                key=dex_natural_sort_key,
+            )
+            nested_apk_members = (
+                []
+                if top_dex_names
+                else sorted(
+                    (n for n in all_members if _is_safe_archive_member(n) and n.lower().endswith(".apk")),
+                    key=_split_apk_member_sort_key,
+                )
+            )
+            split_dex_plan: list[tuple[str, list[tuple[str, str]]]] = []
+            if not top_dex_names and nested_apk_members:
+                used_public_names: set[str] = set()
+                for apk_member in nested_apk_members:
+                    raw_split = _read_bounded_zip_stream(
+                        probe_zf,
+                        apk_member,
+                        _MAX_SPLIT_APK_BYTES,
+                        target=target,
+                        eff=eff,
+                        label="Split APK",
                     )
-                total_read += len(chunk)
-                if total_read > _MAX_TOTAL_DEX_BYTES:
-                    raise ApkValidationError(
-                        f"Total DEX payload exceeds safety limit ({_MAX_TOTAL_DEX_BYTES // (1024 * 1024)} MB).",
-                        hint=t("err.corrupt_apk_hint", eff, path=target),
-                    )
-                blobs.append((name, chunk))
-        if not blobs:
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(raw_split), "r") as inner_zf:
+                            inner_dex = sorted(
+                                (n for n in inner_zf.namelist() if _APK_DEX_RE.match(n)),
+                                key=dex_natural_sort_key,
+                            )
+                    except zipfile.BadZipFile:
+                        continue
+                    if not inner_dex:
+                        continue
+                    split_stem = re.sub(
+                        r"[^A-Za-z0-9._-]+",
+                        "_",
+                        Path(apk_member.rsplit("/", 1)[-1]).stem,
+                    ).strip("_") or "split"
+                    mapped: list[tuple[str, str]] = []
+                    for dname in inner_dex:
+                        pub_name = dname if dname not in used_public_names else f"{split_stem}__{dname}"
+                        used_public_names.add(pub_name)
+                        mapped.append((dname, pub_name))
+                    split_dex_plan.append((apk_member, mapped))
+
+        if not top_dex_names and not split_dex_plan:
             fail_error(
                 t("cli.no_dex_found", eff),
                 json_stdout=json_stdout,
                 plain_stderr=plain_stderr,
                 error_code="NO_DEX_FOUND",
             )
-        return blobs
+
+        def _stream_archive() -> Iterator[tuple[str, bytes]]:
+            total_read = 0
+            with zipfile.ZipFile(target, "r") as zf:
+                if top_dex_names:
+                    for name in top_dex_names:
+                        blob = _read_bounded_zip_stream(
+                            zf,
+                            name,
+                            _MAX_SINGLE_DEX_BYTES,
+                            target=target,
+                            eff=eff,
+                            label="DEX entry",
+                        )
+                        total_read += len(blob)
+                        if total_read > _MAX_TOTAL_DEX_BYTES:
+                            raise ApkValidationError(
+                                f"Total DEX payload exceeds safety limit ({_MAX_TOTAL_DEX_BYTES // (1024 * 1024)} MB).",
+                                hint=t("err.corrupt_apk_hint", eff, path=target),
+                            )
+                        yield name, blob
+                else:
+                    for apk_member, mapped_entries in split_dex_plan:
+                        raw_split = _read_bounded_zip_stream(
+                            zf,
+                            apk_member,
+                            _MAX_SPLIT_APK_BYTES,
+                            target=target,
+                            eff=eff,
+                            label="Split APK",
+                        )
+                        with zipfile.ZipFile(io.BytesIO(raw_split), "r") as inner_zf:
+                            for inner_name, pub_name in mapped_entries:
+                                blob = _read_bounded_zip_stream(
+                                    inner_zf,
+                                    inner_name,
+                                    _MAX_SINGLE_DEX_BYTES,
+                                    target=target,
+                                    eff=eff,
+                                    label="DEX entry",
+                                )
+                                total_read += len(blob)
+                                if total_read > _MAX_TOTAL_DEX_BYTES:
+                                    raise ApkValidationError(
+                                        f"Total DEX payload exceeds safety limit ({_MAX_TOTAL_DEX_BYTES // (1024 * 1024)} MB).",
+                                        hint=t("err.corrupt_apk_hint", eff, path=target),
+                                    )
+                                yield pub_name, blob
+                        del raw_split
+
+        return _stream_archive()
 
     paths = discover_dex_paths(target)
     if not paths and target.is_dir():
-        paths = sorted(target.glob("*.dex"))
+        paths = sorted(target.glob("*.dex"), key=lambda p: dex_natural_sort_key(p.name))
     if not paths:
         fail_error(
             t("cli.no_dex_found", eff),
@@ -174,7 +378,36 @@ def load_dex_blobs(
             plain_stderr=plain_stderr,
             error_code="NO_DEX_FOUND",
         )
-    return [(p.name, p.read_bytes()) for p in paths]
+
+    def _stream_files() -> Iterator[tuple[str, bytes]]:
+        total_read = 0
+        for p in paths:
+            sz = p.stat().st_size
+            if sz > _MAX_SINGLE_DEX_BYTES:
+                raise ApkValidationError(
+                    f"DEX file `{p.name}` exceeds safety limit ({_MAX_SINGLE_DEX_BYTES // (1024 * 1024)} MB).",
+                    hint=t("err.corrupt_dex_hint", eff, path=p),
+                )
+            blob = p.read_bytes()
+            total_read += len(blob)
+            if total_read > _MAX_TOTAL_DEX_BYTES:
+                raise ApkValidationError(
+                    f"Total DEX payload exceeds safety limit ({_MAX_TOTAL_DEX_BYTES // (1024 * 1024)} MB).",
+                    hint=t("err.corrupt_dex_hint", eff, path=target),
+                )
+            yield p.name, blob
+
+    return _stream_files()
+
+
+def load_dex_blobs(
+    target: Path,
+    *,
+    json_stdout: bool = False,
+    plain_stderr: bool = False,
+) -> list[tuple[str, bytes]]:
+    """Load ``(dex_name, raw_bytes)`` pairs from an APK/bundle archive, DEX file, or DEX directory."""
+    return list(iter_dex_blobs(target, json_stdout=json_stdout, plain_stderr=plain_stderr))
 
 
 def fail_missing(

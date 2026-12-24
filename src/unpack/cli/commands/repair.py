@@ -329,7 +329,11 @@ def export(
     if not dex_dir.exists():
         common.fail_missing("Directory", dex_dir, json_stdout=json_stdout)
 
-    dex_files = sorted(dex_dir.glob("*.dex")) if dex_dir.is_dir() else [dex_dir]
+    dex_files = (
+        sorted(dex_dir.glob("*.dex"), key=lambda p: common.dex_natural_sort_key(p.name))
+        if dex_dir.is_dir()
+        else [dex_dir]
+    )
     if not dex_files:
         common.fail_error(
             t("cli.no_dex_in_dir", eff, path=dex_dir),
@@ -552,16 +556,17 @@ def reassemble(
     classes_unmapped = len(mapping) - classes_mapped
     distribution = Counter(v for v in mapping.values() if v is not None)
 
+    sorted_orig_keys = sorted(original.keys(), key=common.dex_natural_sort_key)
     payload = {
         "classes_mapped": classes_mapped,
         "classes_unmapped": classes_unmapped,
-        "distribution": {k: distribution.get(k, 0) for k in sorted(original.keys())},
+        "distribution": {k: distribution.get(k, 0) for k in sorted_orig_keys},
     }
     if json_stdout:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return
 
-    rows = [[safe(dex_name), f"{distribution.get(dex_name, 0):,}"] for dex_name in sorted(original.keys())]
+    rows = [[safe(dex_name), f"{distribution.get(dex_name, 0):,}"] for dex_name in sorted_orig_keys]
     unmapped_count = distribution.get("(unmapped)", 0)
     if unmapped_count:
         rows.append([f"[{C_WARN}](unmapped)[/]", f"[{C_WARN}]{unmapped_count:,}[/]"])

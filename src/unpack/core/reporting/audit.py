@@ -90,6 +90,8 @@ class AuditReport:
     target_sha256: str | None = None
     grade: str = "A"
     risk_score: int = 0
+    manifest_security_score: int = 0
+    packer_complexity_score: int = 0
     executive_summary: str = ""
     scan: dict[str, Any] | None = None
     inspect: dict[str, Any] | None = None
@@ -119,6 +121,8 @@ class AuditReport:
             "target_sha256": self.target_sha256,
             "grade": self.grade,
             "risk_score": self.risk_score,
+            "manifest_security_score": self.manifest_security_score,
+            "packer_complexity_score": self.packer_complexity_score,
             "executive_summary": self.executive_summary,
             "severity_counts": self.severity_counts(),
             "scan": self.scan,
@@ -361,8 +365,15 @@ def build_audit_report(
         if remediation and remediation not in recommendations:
             recommendations.append(remediation)
 
-    # 1. Packer Intelligence findings
+    # 1. Packer Intelligence findings (ignore <10% cert-keyword-only weak hints)
+    is_weak_cert_only = False
     if isinstance(scan_d, dict) and scan_d.get("packer_name"):
+        conf_check = float(scan_d.get("confidence") or 0.0)
+        sigs_check = [str(s) for s in (scan_d.get("matched_signatures") or [])]
+        if 0.0 < conf_check < 0.10 and sigs_check and all(s.startswith("cert_keyword:") for s in sigs_check):
+            is_weak_cert_only = True
+
+    if isinstance(scan_d, dict) and scan_d.get("packer_name") and not is_weak_cert_only:
         packer = str(scan_d["packer_name"])
         version = scan_d.get("packer_version")
         level = str(scan_d.get("protection_level") or "unknown")
@@ -644,7 +655,37 @@ def build_audit_report(
     sev_rank = {s: idx for idx, s in enumerate(SEVERITY_ORDER)}
     findings.sort(key=lambda f: (sev_rank.get(f.severity, 99), f.rule_id, f.title))
 
-    # Compute overall risk score (0..100) and grade (A..F)
+    # Calibrate manifest_security_score, packer_complexity_score & unified risk_score (0..100)
+    static_cats = {"apk_security", "manifest", "signing", "components", "permissions", "network", "native"}
+    if isinstance(inspect_d, dict) and isinstance(inspect_d.get("manifest_security_score"), (int, float)):
+        manifest_security_score = max(0, min(100, int(round(inspect_d["manifest_security_score"]))))
+    else:
+        manifest_security_score = min(
+            100,
+            sum(SEVERITY_WEIGHTS.get(f.severity, 1) for f in findings if f.category in static_cats),
+        )
+
+    packer_complexity_score = 0
+    if isinstance(scan_d, dict) and not is_weak_cert_only:
+        has_packer_or_obf = bool(
+            scan_d.get("packer_name")
+            or scan_d.get("native_obfuscators")
+            or scan_d.get("heuristic_anomalies")
+        )
+        if has_packer_or_obf:
+            raw_pcs = scan_d.get("packer_complexity_score")
+            raw_rs = int(scan_d.get("risk_score") or 0)
+            if isinstance(raw_pcs, (int, float)) and raw_pcs > 0:
+                packer_complexity_score = max(0, min(100, int(round(raw_pcs))))
+            elif raw_rs > 10:
+                packer_complexity_score = max(0, min(100, raw_rs))
+    if (
+        packer_complexity_score == 0
+        and isinstance(inspect_d, dict)
+        and isinstance(inspect_d.get("packer_complexity_score"), (int, float))
+    ):
+        packer_complexity_score = max(0, min(100, int(round(inspect_d["packer_complexity_score"]))))
+
     finding_score = sum(SEVERITY_WEIGHTS.get(f.severity, 1) for f in findings)
     quality_penalty = 0
     if isinstance(quality_d, dict) and quality_d.get("dex_count", 0) > 0:
@@ -652,10 +693,12 @@ def build_audit_report(
         quality_penalty = int(round((1.0 - max(0.0, min(1.0, q_score))) * 20))
     computed_risk = min(100, finding_score + quality_penalty)
 
-    if isinstance(inspect_d, dict) and isinstance(inspect_d.get("risk_score"), (int, float)):
-        risk_score = min(100, max(computed_risk, int(round(inspect_d["risk_score"]))))
-    else:
-        risk_score = computed_risk
+    inspect_risk = (
+        int(round(inspect_d["risk_score"]))
+        if isinstance(inspect_d, dict) and isinstance(inspect_d.get("risk_score"), (int, float))
+        else 0
+    )
+    risk_score = min(100, max(computed_risk, inspect_risk, packer_complexity_score))
 
     eff_lang = resolve_lang(lang)
     grade = _score_to_grade(risk_score)
@@ -673,6 +716,8 @@ def build_audit_report(
         target_sha256=target_sha256,
         grade=grade,
         risk_score=risk_score,
+        manifest_security_score=manifest_security_score,
+        packer_complexity_score=packer_complexity_score,
         executive_summary=exec_summary,
         scan=scan_d if isinstance(scan_d, dict) else None,
         inspect=inspect_d if isinstance(inspect_d, dict) else None,

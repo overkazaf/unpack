@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import zipfile
@@ -15,7 +16,8 @@ from werkzeug.utils import secure_filename
 if TYPE_CHECKING:
     from flask import Flask, Response
 
-ALLOWED_UPLOAD_EXTS: frozenset[str] = frozenset({".apk", ".dex"})
+APK_ARCHIVE_EXTS: frozenset[str] = frozenset({".apk", ".apks", ".xapk"})
+ALLOWED_UPLOAD_EXTS: frozenset[str] = frozenset({".apk", ".apks", ".xapk", ".dex"})
 MUTATING_HTTP_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Tight CSP tailored for UNPACK Studio (100% air-gapped local assets + inline SVG/data icons).
@@ -114,8 +116,11 @@ def resolve_allowed_local_path(raw_path: str, allowed_roots: list[Path]) -> Path
     return None
 
 
+_MAX_SPLIT_PROBE_BYTES = 512 * 1024 * 1024
+
+
 def is_valid_apk_zip(path: Path) -> bool:
-    """Verify ``path`` is a valid ZIP archive containing APK markers and safe entries."""
+    """Verify ``path`` is a valid APK archive or ``.apks`` / ``.xapk`` split-APK bundle."""
     try:
         if not path.is_file():
             return False
@@ -124,7 +129,44 @@ def is_valid_apk_zip(path: Path) -> bool:
             if any("\x00" in n for n in names):
                 return False
             name_set = set(names)
-            return "AndroidManifest.xml" in name_set or any(n.endswith(".dex") for n in name_set)
+            if "AndroidManifest.xml" in name_set or any(n.endswith(".dex") for n in name_set):
+                return True
+
+            # Support .apks / .xapk split bundles containing base.apk / split_*.apk members
+            nested_apks = [
+                n
+                for n in names
+                if n.lower().endswith(".apk")
+                and not n.endswith("/")
+                and ".." not in n.replace("\\", "/").split("/")
+            ]
+            for apk_member in nested_apks[:8]:
+                chunks: list[bytes] = []
+                total = 0
+                too_big = False
+                with zf.open(apk_member, "r") as fp:
+                    while True:
+                        buf = fp.read(64 * 1024)
+                        if not buf:
+                            break
+                        total += len(buf)
+                        if total > _MAX_SPLIT_PROBE_BYTES:
+                            too_big = True
+                            break
+                        chunks.append(buf)
+                if too_big or total < 22:
+                    continue
+                try:
+                    with zipfile.ZipFile(io.BytesIO(b"".join(chunks)), "r") as inner_zf:
+                        inner_names = inner_zf.namelist()
+                        if any("\x00" in x for x in inner_names):
+                            return False
+                        inner_set = set(inner_names)
+                        if "AndroidManifest.xml" in inner_set or any(x.endswith(".dex") for x in inner_set):
+                            return True
+                except zipfile.BadZipFile:
+                    continue
+            return False
     except (zipfile.BadZipFile, OSError):
         return False
 

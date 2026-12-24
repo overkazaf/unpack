@@ -54,7 +54,8 @@ def api_v1_sample_inspect(sample_id: str):
 
     force = parse_bool(request.args.get("refresh"), default=False)
     if sample["kind"] == "apk":
-        return jsonify(inspect=ctx.ensure_apk_inspect(sample, force=force))
+        insp = ctx.ensure_apk_inspect(sample, force=force)
+        return jsonify(inspect=insp, sample=ctx.public_sample(sample))
 
     dex_list = ctx.list_sample_dex_entries(sample)
     overview = {
@@ -73,7 +74,7 @@ def api_v1_sample_inspect(sample_id: str):
         "risk_grade": "A",
         "warnings": [],
     }
-    return jsonify(inspect=overview)
+    return jsonify(inspect=overview, sample=ctx.public_sample(sample))
 
 
 @bp.get("/api/v1/samples/<sample_id>/dex")
@@ -188,6 +189,8 @@ def api_v1_sample_dex_strings(sample_id: str, dex_name: str):
 
 @bp.get("/api/v1/samples/<sample_id>/iocs")
 def api_v1_sample_iocs(sample_id: str):
+    import itertools
+
     ctx = get_ctx()
     sample = ctx.get_sample(sample_id)
     if sample is None:
@@ -203,49 +206,48 @@ def api_v1_sample_iocs(sample_id: str):
     if not dex_entries:
         return api_error("No DEX files found in sample", "NO_DEX", 400)
 
-    target_names = [selected_dex] if selected_dex else [d["name"] for d in dex_entries[:8]]
-    sessions = []
-    parse_errors: list[str] = []
-    for dname in target_names:
-        try:
-            browser = ctx.get_dex_browser(sample, dname)
-        except InvalidDexError as exc:
-            parse_errors.append(str(exc))
-            continue
-        if browser is not None:
-            sessions.append((dname, browser))
-    if not sessions:
-        if parse_errors:
-            return api_error(parse_errors[0], "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
+    stream = ctx.iter_sample_dex_blobs(sample, dex_names=[selected_dex] if selected_dex else None)
+    first_item = next(stream, None)
+    if first_item is None:
         return api_error("Original sample DEX files are not available on disk", "FILE_UNAVAILABLE", 400)
 
     q = request.args.get("q", "")
-    return jsonify(iocs=aggregate_ioc_items(sessions, query=q, category=category, limit=limit))
+    try:
+        iocs_payload = aggregate_ioc_items(
+            itertools.chain([first_item], stream),
+            query=q,
+            category=category,
+            limit=limit,
+        )
+    except InvalidDexError as exc:
+        return api_error(str(exc), "INVALID_DEX", 422, hint=_INVALID_DEX_HINT)
+    return jsonify(iocs=iocs_payload)
 
 
 @bp.post("/api/v1/samples/<sample_id>/vmp")
 def api_v1_sample_vmp(sample_id: str):
+    import itertools
+
     ctx = get_ctx()
     sample = ctx.get_sample(sample_id)
     if sample is None:
         return api_error("Sample not found", "NOT_FOUND", 404)
 
     body = request.get_json(silent=True) or {}
-    selected_dex = body.get("dex_name")
+    selected_dex = (body.get("dex_name") or "").strip()
     dex_entries = ctx.list_sample_dex_entries(sample)
     if not dex_entries:
         return api_error("No DEX files found in sample", "NO_DEX", 400)
 
-    target_names = [selected_dex] if selected_dex else [d["name"] for d in dex_entries[:12]]
-    dex_payloads: list[tuple[str, bytes]] = []
-    for dname in target_names:
-        raw = ctx.read_sample_dex_bytes(sample, dname)
-        if raw is not None:
-            dex_payloads.append((dname, raw))
-    if not dex_payloads:
+    stream = ctx.iter_sample_dex_blobs(sample, dex_names=[selected_dex] if selected_dex else None)
+    first_item = next(stream, None)
+    if first_item is None:
         return api_error("Original sample DEX files are not available on disk", "FILE_UNAVAILABLE", 400)
 
-    merged = aggregate_vmp_analysis(dex_payloads, total_dex=len(dex_entries))
+    merged = aggregate_vmp_analysis(
+        itertools.chain([first_item], stream),
+        total_dex=len(dex_entries),
+    )
     with ctx.lock:
         sample["vmp_result"] = merged
     ctx.persist_sample(sample)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,41 @@ from unpack.cli.format.theme import (
     spark_meter,
 )
 from unpack.i18n import t
+
+_DEX_INDEX_RE = re.compile(r"^classes(\d*)\.dex$", re.IGNORECASE)
+_NUM_SPLIT_RE = re.compile(r"(\d+)")
+
+
+def _dex_natural_key(name: str) -> tuple[Any, ...]:
+    base = str(name or "").strip().rsplit("/", 1)[-1]
+    prefix = ""
+    if "__" in base:
+        p_cand, b_cand = base.split("__", 1)
+        if b_cand.lower().endswith(".dex"):
+            prefix, base = p_cand.lower(), b_cand
+    tier = 0 if not prefix else 1
+    m = _DEX_INDEX_RE.match(base)
+    if m:
+        return (tier, prefix, 0, int(m.group(1)) if m.group(1) else 1, "")
+    chunks = tuple(int(tok) if tok.isdigit() else tok.lower() for tok in _NUM_SPLIT_RE.split(base) if tok)
+    return (tier, prefix, 1, 0, chunks)
+
+
+def _strip_engine_flag_tokens(flags: list[Any]) -> list[str]:
+    out: list[str] = []
+    tokens = [str(f).strip() for f in flags if str(f).strip()]
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("-e", "--engine"):
+            i += 2 if (i + 1 < len(tokens) and not tokens[i + 1].startswith("-")) else 1
+            continue
+        if tok.startswith(("-e=", "--engine=")):
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return out
 
 
 def _format_anti_frida_risk(level: str) -> str:
@@ -203,7 +239,7 @@ def print_batch_scan_summary(
             conf = float(item.get("confidence") or 0.0)
             prot = str(item.get("protection_level") or "none")
             rec_eng = str(item.get("recommended_engine") or "offline")
-            rec_flags = " ".join(item.get("recommended_flags") or [])
+            rec_flags = " ".join(_strip_engine_flag_tokens(item.get("recommended_flags") or []))
             strat = f"{rec_eng} {rec_flags}".strip()
             if pname:
                 verdict = f"[{C_WARN} bold]{safe(t('fmt.detected', eff))}[/]"
@@ -337,8 +373,12 @@ def print_verbose(console: Console, result: Any, *, lang: str | None = None) -> 
         )
 
     if result.all_dex_info:
+        sorted_dex_info = sorted(
+            result.all_dex_info,
+            key=lambda entry: _dex_natural_key(str(entry.get("name") or "")),
+        )
         dex_rows: list[list[str]] = []
-        for d in result.all_dex_info:
+        for d in sorted_dex_info:
             size_kb = float(d.get("size_kb") or 0.0)
             classes = int(d.get("classes") or 0)
             tiny = size_kb < 50 and classes < 10
@@ -360,7 +400,7 @@ def print_verbose(console: Console, result: Any, *, lang: str | None = None) -> 
                 (t("fmt.col.note", eff), {"width": 8}),
             ],
             dex_rows,
-            title=t("fmt.title.dex_files", eff, count=len(result.all_dex_info)),
+            title=t("fmt.title.dex_files", eff, count=len(sorted_dex_info)),
         )
 
     native_obfs = getattr(result, "native_obfuscators", None) or []
