@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-lang="en" data-title-en="UNPACK — Commercial-Grade Android Unpacking &amp; RE Platform" data-title-zh="UNPACK — 商业级 Android 脱壳与逆向分析平台">
+<html lang="en" data-theme="dark" data-lang="en" data-title-en="UNPACK — Commercial-Grade Android Unpacking, 10-Step DEX Repair &amp; RE Platform" data-title-zh="UNPACK — 商业级 Android 查壳、三引擎脱壳、10 步 DEX 修复与逆向工作台">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>UNPACK — Commercial-Grade Android Unpacking &amp; RE Platform</title>
-  <meta name="description" content="End-to-end Android unpacking, 10-step DEX repair, 24-vendor packer detection, UNPACK Studio Web Workbench, built-in multi-provider AI analyzer, persistent SQLite workspaces, and SARIF 2.1.0 audit reporting.">
-  <meta property="og:title" content="UNPACK — Android Unpacking &amp; Security Analysis Platform">
-  <meta property="og:description" content="3-Engine Auto-Dispatch (Memory/Frida/eBPF), 10-Step DEX Repair, UNPACK Studio 7-View Workbench, Multi-Provider AI Engine, SQLite Workspaces, and 18+ CLI Commands.">
+  <title>UNPACK — Commercial-Grade Android Unpacking, 10-Step DEX Repair &amp; RE Platform</title>
+  <meta name="description" content="End-to-end Android unpacking (scan -> dump -> repair -> verify), 30-packer &amp; 8-framework detection (24 core + 6 global RASP/VMP), 3 runtime engines (Memory/Frida/eBPF), 10-step adversarial DEX repair, UNPACK Studio Web Workbench, zero-key offline + 7-LLM AI analyzer, SQLite workspaces, and SARIF 2.1.0 reporting.">
+  <meta property="og:title" content="UNPACK — Android Unpacking, 10-Step DEX Repair &amp; Security Workbench">
+  <meta property="og:description" content="3-Engine Auto-Dispatch (Memory/Frida/eBPF), 30 Packers + 8 Frameworks, 10-Step DEX Repair, UNPACK Studio 7-View Workbench, Offline + 7-Provider AI Engine, and 620+ Passing Tests.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/site.css">
@@ -34,11 +34,11 @@
       </nav>
       <div class="nav-controls">
         <div class="seg-toggle" role="group" aria-label="Language">
-          <button type="button" class="seg-btn" data-set-lang="zh">中</button>
+          <button type="button" class="seg-btn" data-set-lang="zh">中文</button>
           <button type="button" class="seg-btn active" data-set-lang="en">EN</button>
         </div>
         <button type="button" class="icon-btn" data-theme-toggle aria-label="Toggle theme">☀ Light</button>
-        <a class="icon-btn" href="https://github.com/overkazaf/unpack" target="_blank" rel="noopener">GitHub</a>
+        <a class="icon-btn" href="https://github.com/overkazaf/unpack" target="_blank" rel="noopener">GitHub ★</a>
         <button type="button" class="icon-btn nav-burger" data-nav-burger aria-label="Toggle menu" aria-expanded="false">☰</button>
       </div>
     </div>
@@ -62,68 +62,68 @@
       <div class="hero-inner">
         <div class="hero-badge">
           <span class="pulse-dot"></span>
-          <span class="lang-en">Open Source · MIT License · Python 3.10+ · 487 Automated Tests</span>
-          <span class="lang-zh">开源项目 · MIT 协议 · Python 3.10+ · 487 项自动化测试</span>
+          <span class="lang-en">Open Source · MIT License · Python 3.10+ · Android 8–15 · 620+ Automated Tests</span>
+          <span class="lang-zh">开源项目 · MIT 协议 · Python 3.10+ · 适配 Android 8–15 · 620+ 项自动化测试</span>
         </div>
         <h1>UN<span>PACK</span></h1>
         <p class="hero-lead lang-en">
-          Commercial-grade Android unpacking, 10-step DEX repair, static &amp; VMP inspection, multi-provider AI analysis, persistent workspaces, and SARIF audit reporting — unified across CLI and UNPACK Studio.
+          Commercial-grade Android APK unpacker &amp; mobile reverse-engineering workbench — unifying 30-packer &amp; 8-framework detection, 3-engine runtime auto-dispatch (Memory / Frida / eBPF), 10-step adversarial DEX repair, zero-key offline + 7-LLM AI analysis, and UNPACK Studio.
         </p>
         <p class="hero-lead lang-zh">
-          商业级 Android 脱壳与逆向分析平台 —— 集 24 家壳识别、三引擎自动调度、10 步 DEX 修复、VMP/ELF/DEX 深度检视、UNPACK Studio 工作台、内置多模型 AI 引擎、持久化工作区与 SARIF 审计报告于一体。
+          商业级 Android 查壳、脱壳与逆向审计平台 —— 集 30 家壳识别（24 核心 + 6 国际 RASP/VMP）与 8 大框架消歧、三引擎智能调度、10 步对抗级 DEX 修复、免 Key 离线/7 大模型 AI 研判、UNPACK Studio 七视图工作台与 SARIF 2.1.0 报告于一体。
         </p>
         <div class="hero-actions">
           <a href="#quickstart" class="btn btn-primary">
-            <span class="lang-en">Quick Start</span>
-            <span class="lang-zh">快速开始</span>
+            <span class="lang-en">Quick Start &amp; CLI</span>
+            <span class="lang-zh">快速开始与命令</span>
           </a>
           <a href="studio.html" class="btn btn-secondary">
             <span class="lang-en">Explore UNPACK Studio</span>
             <span class="lang-zh">探索 UNPACK Studio</span>
           </a>
           <a href="cli.html" class="btn btn-ghost">
-            <span class="lang-en">CLI Reference (18+10)</span>
-            <span class="lang-zh">CLI 命令参考 (18+10)</span>
+            <span class="lang-en">Interactive CLI Manual</span>
+            <span class="lang-zh">交互式 CLI 手册</span>
           </a>
           <a href="architecture.html" class="btn btn-ghost">
-            <span class="lang-en">Architecture Diagram</span>
+            <span class="lang-en">Architecture SVG</span>
             <span class="lang-zh">交互式架构图</span>
           </a>
         </div>
 
         <!-- Pipeline flow -->
         <div class="pipeline" aria-label="Core pipeline">
-          <div class="pipe-step"><span class="pipe-box pipe-cyan">scan / inspect</span><span class="pipe-arrow">&rarr;</span></div>
-          <div class="pipe-step"><span class="pipe-box pipe-amber">dump (3 engines)</span><span class="pipe-arrow">&rarr;</span></div>
-          <div class="pipe-step"><span class="pipe-box pipe-emerald">10-step repair</span><span class="pipe-arrow">&rarr;</span></div>
-          <div class="pipe-step"><span class="pipe-box pipe-rose">vmp / xref / repack</span><span class="pipe-arrow">&rarr;</span></div>
-          <div class="pipe-step"><span class="pipe-box pipe-violet">AI + SARIF report</span></div>
+          <div class="pipe-step"><span class="pipe-box pipe-cyan">1. scan / inspect</span><span class="pipe-arrow">&rarr;</span></div>
+          <div class="pipe-step"><span class="pipe-box pipe-amber">2. dump (Memory · Frida · eBPF)</span><span class="pipe-arrow">&rarr;</span></div>
+          <div class="pipe-step"><span class="pipe-box pipe-emerald">3. 10-step repair &amp; verify</span><span class="pipe-arrow">&rarr;</span></div>
+          <div class="pipe-step"><span class="pipe-box pipe-rose">4. disasm / vmp / repack</span><span class="pipe-arrow">&rarr;</span></div>
+          <div class="pipe-step"><span class="pipe-box pipe-violet">5. Offline AI + SARIF 2.1.0</span></div>
         </div>
 
         <!-- Key Metrics -->
         <div class="metrics-strip">
           <div class="metric-box">
-            <div class="metric-val cyan">24</div>
-            <div class="metric-lbl"><span class="lang-en">Packer Vendors</span><span class="lang-zh">支持加固厂商</span></div>
+            <div class="metric-val cyan">30 + 8</div>
+            <div class="metric-lbl"><span class="lang-en">Packers &amp; Frameworks</span><span class="lang-zh">加固壳与框架消歧</span></div>
           </div>
           <div class="metric-box">
             <div class="metric-val amber">3</div>
-            <div class="metric-lbl"><span class="lang-en">Unpack Engines</span><span class="lang-zh">自动调度引擎</span></div>
+            <div class="metric-lbl"><span class="lang-en">Unpack Engines</span><span class="lang-zh">运行时脱壳引擎</span></div>
           </div>
           <div class="metric-box">
             <div class="metric-val emerald">10-Step</div>
-            <div class="metric-lbl"><span class="lang-en">DEX Repair Pipeline</span><span class="lang-zh">DEX 修复流水线</span></div>
+            <div class="metric-lbl"><span class="lang-en">DEX Repair Pipeline</span><span class="lang-zh">对抗级 DEX 修复</span></div>
           </div>
           <div class="metric-box">
             <div class="metric-val violet">7 Views</div>
-            <div class="metric-lbl"><span class="lang-en">UNPACK Studio UI</span><span class="lang-zh">Studio 商业工作台</span></div>
+            <div class="metric-lbl"><span class="lang-en">UNPACK Studio UI</span><span class="lang-zh">Studio 可视工作台</span></div>
           </div>
           <div class="metric-box">
-            <div class="metric-val rose">18 + 10</div>
-            <div class="metric-lbl"><span class="lang-en">CLI Commands</span><span class="lang-zh">CLI 命令与子组</span></div>
+            <div class="metric-val rose">Offline + 7</div>
+            <div class="metric-lbl"><span class="lang-en">AI RE Providers</span><span class="lang-zh">免 Key 离线 + 7 模型</span></div>
           </div>
           <div class="metric-box">
-            <div class="metric-val cyan">487</div>
+            <div class="metric-val cyan">620+</div>
             <div class="metric-lbl"><span class="lang-en">Passing Tests</span><span class="lang-zh">自动化测试通过</span></div>
           </div>
         </div>
@@ -132,142 +132,85 @@
 
     <!-- Core Capabilities -->
     <section class="section">
-      <div class="section-label"><span class="lang-en">Platform Capabilities</span><span class="lang-zh">核心能力</span></div>
-      <h2><span class="lang-en">From Raw APK to Verified Audit Report</span><span class="lang-zh">从原始 APK 到可验证审计报告的全链路闭环</span></h2>
+      <div class="section-label"><span class="lang-en">Platform Capabilities</span><span class="lang-zh">核心能力闭环</span></div>
+      <h2><span class="lang-en">From Raw APK to jadx-Ready DEX &amp; Executive Audit Report</span><span class="lang-zh">从未知 APK 到可反编译 DEX 与企业级审计档案</span></h2>
       <p class="section-desc">
-        <span class="lang-en">Legacy unpackers solve one fragmented step at a time. UNPACK unifies identification, multi-engine extraction, repair, disassembly, AI reasoning, workspace persistence, and CI-ready reporting.</span>
-        <span class="lang-zh">传统脱壳工具往往各自为战且“dump 完即丢”。UNPACK 将壳识别、多引擎提取、10 步修复、反汇编分析、内置 AI 研判、持久化工作区与企业级审计报告打通为一条数据驱动流水线。</span>
+        <span class="lang-en">Fragmented dumpers stop at raw memory buffers. UNPACK automates static triage without a phone and chains multi-engine extraction, 10-step structural repair, bytecode disassembly, AI playbooks, and SARIF reporting when connected to a rooted device.</span>
+        <span class="lang-zh">传统脚本往往各自为战且“dump 完即丢”。UNPACK 实现无真机纯静态深度审计，并在连接 Root 真机时自动串联三引擎脱壳、10 步对抗修复、全指令集反汇编、AI 作战手册与 SARIF 合规报告。</span>
       </p>
 
       <div class="grid-3">
         <article class="card">
-          <div class="feature-icon fi-cyan">24</div>
-          <h3><span class="lang-en">24-Packer Static Identification</span><span class="lang-zh">24 家壳厂商自动识别</span></h3>
-          <p class="lang-en">6-dimension weighted scoring (SO, Manifest, Assets, DEX classes, Certs, small-DEX heuristic) with version fingerprinting (360 v1–v4, Legu v1–v3) and protection-level classification.</p>
-          <p class="lang-zh">6 维加权评分（SO、Manifest、Assets、DEX 类名、证书、小 DEX 启发式），支持版本识别（360 v1–v4、腾讯乐固 v1–v3）及 DEX/函数抽取/VMP/DEX2C 保护等级判定。</p>
+          <div class="feature-icon fi-cyan">30</div>
+          <h3><span class="lang-en">30-Packer &amp; 8-Framework Triage</span><span class="lang-zh">30 家壳识别 + 8 大框架消歧</span></h3>
+          <p class="lang-en">6-dimension weighted evidence model across 21 domestic + 9 global protectors (24 core + Pairip, Promon, DexGuard, Appdome, Arxan, Virbox), suppressing benign Flutter / Unity / Hermes / Compose false positives.</p>
+          <p class="lang-zh">6 维加权评分覆盖 21 家国内壳与 9 家国际 RASP/VMP（24 核心库 + Pairip / Promon / DexGuard / Appdome / Arxan / Virbox），自动抑制 Flutter / Unity / Hermes 等框架误报。</p>
         </article>
 
         <article class="card accent-amber">
           <div class="feature-icon fi-amber">3x</div>
-          <h3><span class="lang-en">3-Engine Smart Dispatcher</span><span class="lang-zh">三引擎智能路由调度</span></h3>
-          <p class="lang-en">Runtime <code>/proc</code> behavioral fingerprinting routes targets across Memory (zero-injection + multi-PID), Frida (5 strategies + 7 anti-detect hooks), and eBPF (APEX <code>libdexfile.so</code> uprobes) with automatic fallback.</p>
-          <p class="lang-zh">基于保护等级与运行时行为指纹在 Memory（零注入 + 多进程）、Frida（5 策略 + 7 项反检测）与 eBPF（APEX <code>libdexfile.so</code> 内核探针）之间自动调度并支持失败降级。</p>
+          <h3><span class="lang-en">3-Engine Smart Dispatcher</span><span class="lang-zh">三引擎反检测智能路由</span></h3>
+          <p class="lang-en">Routes targets across Memory (zero-injection <code>/proc/pid/mem</code> + wiped-header carving), Frida (Seccomp guard + 5 strategies + 7 anti-detect hooks), and eBPF (kernel <code>bpftrace</code> APEX uprobes).</p>
+          <p class="lang-zh">按反 Frida 威胁等级在 Memory（零注入直读 + 抹头还原）、Frida（Seccomp 守护 + 5 策略 + 7 项反检测）与 eBPF（内核态 APEX uprobe）间自动调度与降级。</p>
         </article>
 
         <article class="card accent-emerald">
           <div class="feature-icon fi-emerald">10</div>
-          <h3><span class="lang-en">10-Step DEX Repair &amp; Diff</span><span class="lang-zh">10 步 DEX 修复与差异对比</span></h3>
-          <p class="lang-en">CDEX conversion, magic &amp; file_size fix, section bounds, truncation recovery, map_list, CodeItem alignment, debug_info hygiene, NOP scan, and SHA-1/Adler32 recalculation for clean jadx/JEB loading.</p>
-          <p class="lang-zh">自动完成 CDEX 转换、Magic/Size 修正、Section 越界清零、截断恢复、Map/Alignment/debug_info 校验、NOP 标记与 SHA-1/Adler32 重算，直接兼容 jadx / JEB / baksmali。</p>
+          <h3><span class="lang-en">10-Step Adversarial DEX Repair</span><span class="lang-zh">10 步对抗级 DEX 修复与重打包</span></h3>
+          <p class="lang-en">CDEX→DEX conversion, wiped <code>dex\n035\0</code> magic recovery, OOB section sanitization, anti-<code>jadx</code> <code>debug_info_off</code> cleanup, FART <code>CodeItem</code> backfill, SHA-1/Adler32 rebuild, and 4096B APK repacking.</p>
+          <p class="lang-zh">自动执行 CDEX 转标准 DEX、抹零魔数恢复、越界指针净化、畸形 <code>debug_info_off</code> 防崩溃清理、FART 字节码回填、校验和重算及 4096B 对齐重打包。</p>
         </article>
 
         <article class="card accent-violet">
           <div class="feature-icon fi-violet">UI</div>
-          <h3><span class="lang-en">UNPACK Studio (7 Views)</span><span class="lang-zh">UNPACK Studio 商业工作台</span></h3>
-          <p class="lang-en">Zero-CDN bilingual Flask workbench with 3-pane Dalvik disassembler, VMP &amp; Native ELF studio, Repair Lab diff viewer, guided 6-stage pipeline, snapshot-only auto-relocation, and hardened security headers.</p>
-          <p class="lang-zh">零外部 CDN 依赖的中英双语 Web 工作台：内建三栏 Dalvik 反汇编器、VMP/Native 工作室、修复差异实验室、6 阶段向导流水线、快照模式 SHA-256 自动重定位与安全响应头加固。</p>
+          <h3><span class="lang-en">UNPACK Studio (7 Views + ⌘K)</span><span class="lang-zh">UNPACK Studio 七视图工作台</span></h3>
+          <p class="lang-en">Zero-CDN bilingual Flask workbench featuring a 3-pane 256-opcode Dalvik disassembler, VMP &amp; sectionless ELF inspector, Repair Diff Lab, SSE pipeline runner, and SHA-256 snapshot auto-relocation.</p>
+          <p class="lang-zh">零外部 CDN 双语 Web 工作台：内置三栏全指令 Dalvik 反汇编器、VMP 与无节表 ELF 工作室、修复差异对比实验室、实时 SSE 任务流及 SHA-256 快照重定位。</p>
         </article>
 
         <article class="card accent-rose">
           <div class="feature-icon fi-rose">AI</div>
-          <h3><span class="lang-en">Built-In 7-Provider AI Engine</span><span class="lang-zh">内置 7 大模型 AI 逆向引擎</span></h3>
-          <p class="lang-en">Native <code>unpack ai</code> analyzer supporting OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen/DashScope, local Ollama, and custom OpenAI-compatible endpoints — plus <code>claude -p</code> Unix piping.</p>
-          <p class="lang-zh">内置 <code>unpack ai</code> 支持 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问、本地 Ollama 与自定义 OpenAI 兼容端点，同时保留 <code>claude -p</code> 管道集成能力。</p>
+          <h3><span class="lang-en">Zero-Key Offline + 7-LLM AI</span><span class="lang-zh">免 Key 离线引擎 + 7 大模型 AI</span></h3>
+          <p class="lang-en">Deterministic zero-key <code>--provider offline</code> playbook synthesizer out of the box, plus prompt-injection-isolated telemetry for OpenAI, Claude, Gemini, DeepSeek, Qwen, Ollama, and custom endpoints.</p>
+          <p class="lang-zh">开箱即用免 API Key 确定性离线研判（<code>--provider offline</code>），同时支持 OpenAI、Claude、Gemini、DeepSeek、千问、Ollama，内置 <code>&lt;untrusted_telemetry_json&gt;</code> 防提示词注入隔离。</p>
         </article>
 
         <article class="card">
-          <div class="feature-icon fi-cyan">DB</div>
-          <h3><span class="lang-en">SQLite Workspaces &amp; SARIF 2.1.0</span><span class="lang-zh">持久化工作区与 SARIF 报告</span></h3>
-          <p class="lang-en">Save samples, pipeline runs, and AI insights in persistent SQLite workspaces (<code>unpack workspace</code>) with JSON bundle export/import. Render deduplicated audit reports in HTML5, Markdown, JSON, and SARIF 2.1.0.</p>
-          <p class="lang-zh">通过 SQLite 工作区（<code>unpack workspace</code>）持久化保存样本、流水线记录与 AI 研判结果并支持 JSON 打包迁移；一键生成去重后的 HTML5 / Markdown / JSON / SARIF 2.1.0 审计报告。</p>
+          <div class="feature-icon fi-cyan">CI</div>
+          <h3><span class="lang-en">SQLite Workspaces &amp; SARIF 2.1.0</span><span class="lang-zh">SQLite 工作区与 SARIF 审计门禁</span></h3>
+          <p class="lang-en">Persist triage history, bookmarks, and AI reports in local SQLite workspaces (<code>unpack workspace</code>) with portable JSON snapshots, zero-stdout-pollution JSONL, HTML5 dossiers, and GitHub SARIF 2.1.0.</p>
+          <p class="lang-zh">本地 SQLite 持久化保存分析快照与书签（支持跨机 JSON 导入导出），严格保障 <code>stdout</code> 零日志污染，一键导出高管级离线 HTML5 与 GitHub SARIF 2.1.0 报告。</p>
         </article>
       </div>
     </section>
 
-    <!-- Studio & AI Spotlight -->
-    <section class="section section-tight">
-      <div class="section-label"><span class="lang-en">Workbench &amp; Persistence</span><span class="lang-zh">商业级工作台</span></div>
-      <h2><span class="lang-en">UNPACK Studio + Multi-Provider AI + Workspaces</span><span class="lang-zh">UNPACK Studio · 多模型 AI · SQLite 工作区</span></h2>
+    <!-- 3 Engines Comparison -->
+    <section class="section" id="engines">
+      <div class="section-label"><span class="lang-en">Runtime Extraction Engines</span><span class="lang-zh">三大运行时脱壳引擎</span></div>
+      <h2><span class="lang-en">Engine Comparison &amp; Auto-Routing Strategy</span><span class="lang-zh">Memory · Frida · eBPF 引擎对比与智能调度</span></h2>
       <p class="section-desc">
-        <span class="lang-en">Launch <code>unpack web</code> for a full interactive reverse-engineering workbench with modular Blueprint API v1, real-time SSE task streaming, and zero-device offline workflows.</span>
-        <span class="lang-zh">执行 <code>unpack web</code> 启动完整交互式逆向工作台，采用模块化 Blueprint API v1、实时 SSE 任务流，并支持无真机离线深度分析。</span>
-      </p>
-
-      <div class="studio-showcase">
-        <div class="studio-chrome">
-          <span class="chrome-dot r"></span>
-          <span class="chrome-dot y"></span>
-          <span class="chrome-dot g"></span>
-          <span style="margin-left:0.5rem;">UNPACK Studio · http://127.0.0.1:8080 · API v1 · Dark/Light · 中/EN · ⌘K</span>
-        </div>
-        <div class="studio-grid">
-          <div class="studio-rail">
-            <div class="studio-rail-item active"><span>1. Samples &amp; Intake</span><span class="mono">Vault</span></div>
-            <div class="studio-rail-item"><span>2. Scan &amp; Intel</span><span class="mono">24</span></div>
-            <div class="studio-rail-item"><span>3. APK &amp; DEX Inspector</span><span class="mono">3-Pane</span></div>
-            <div class="studio-rail-item"><span>4. VMP &amp; Native</span><span class="mono">ELF</span></div>
-            <div class="studio-rail-item"><span>5. Repair &amp; Verify Lab</span><span class="mono">Diff</span></div>
-            <div class="studio-rail-item"><span>6. Pipeline Studio</span><span class="mono">6-Stage</span></div>
-            <div class="studio-rail-item"><span>7. Reports &amp; Export</span><span class="mono">SARIF</span></div>
-          </div>
-          <div class="studio-pane">
-            <div class="card">
-              <div class="card-header"><span class="badge badge-cyan">INSPECTOR</span></div>
-              <h3><span class="lang-en">3-Pane Dalvik Disassembler</span><span class="lang-zh">三栏 Dalvik 反汇编浏览器</span></h3>
-              <p class="lang-en">Browse DEX classes, methods, Dalvik bytecode, strings, IOCs, and native ELF risk flags in-browser without firing up jadx.</p>
-              <p class="lang-zh">无需启动 jadx，直接在浏览器检视 DEX 类树、方法反汇编指令、字符串 IOC 与原生 ELF 安全特征。</p>
-            </div>
-            <div class="card">
-              <div class="card-header"><span class="badge badge-violet">WORKSPACES</span></div>
-              <h3><span class="lang-en">Snapshot-Only &amp; Auto-Relocate</span><span class="lang-zh">快照容错与 SHA-256 自动重定位</span></h3>
-              <p class="lang-en">Moved local APK folders are automatically relocated by SHA-256; offline snapshots stay inspectable even when raw files are detached.</p>
-              <p class="lang-zh">样本目录迁移后自动按 SHA-256 重定位；源文件离线时依然可浏览历史快照与审计报告。</p>
-            </div>
-            <div class="card">
-              <div class="card-header"><span class="badge badge-rose">AI ENGINE</span></div>
-              <h3><span class="lang-en">Domain-Expert RE Prompts</span><span class="lang-zh">领域专家级 AI 逆向分析</span></h3>
-              <p class="lang-en">Structured scan, manifest, signing, ELF, VMP, and XRef context fed securely to 7 LLM providers with SSRF/URL validation and masked keys.</p>
-              <p class="lang-zh">自动聚合壳特征、Manifest、签名、ELF、VMP 与 XRef 上下文发送至 7 大模型服务，支持安全 URL 校验与密钥脱敏。</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div style="margin-top:1.25rem; text-align:right;">
-        <a href="studio.html" class="btn btn-secondary">
-          <span class="lang-en">Full Studio &amp; API v1 Guide &rarr;</span>
-          <span class="lang-zh">查看 Studio 与 API v1 详解 &rarr;</span>
-        </a>
-      </div>
-    </section>
-
-    <!-- 3 Engines -->
-    <section class="section">
-      <div class="section-label"><span class="lang-en">Unpacking Engines</span><span class="lang-zh">三大脱壳引擎</span></div>
-      <h2><span class="lang-en">Three Complementary Extraction Paths</span><span class="lang-zh">三种互补的运行时提取路线</span></h2>
-      <p class="section-desc">
-        <span class="lang-en">Automatically selected by <code>core/dispatcher.py</code> based on packer protection level, device capabilities, and runtime fingerprints — or explicitly pinned via <code>-e memory|frida|ebpf</code>.</span>
-        <span class="lang-zh">由 <code>core/dispatcher.py</code> 依据保护等级、设备能力与运行时指纹自动路由，也可通过 <code>-e memory|frida|ebpf</code> 手动指定。</span>
+        <span class="lang-en">Automatically dispatched by <code>core/dispatcher.py</code> using static anti-Frida hostility scores and live device capabilities — or pinned via <code>unpack dump app.apk -e memory|frida|ebpf</code>.</span>
+        <span class="lang-zh">由 <code>core/dispatcher.py</code> 结合静态反 Frida 威胁评分与设备内核能力自动选择最优路线，亦可通过 <code>unpack dump app.apk -e memory|frida|ebpf</code> 手动锁定。</span>
       </p>
 
       <div class="grid-3">
         <div class="engine-card e-memory">
           <div class="engine-card-head">
             <h3>Memory Engine</h3>
-            <span class="badge badge-emerald">RECOMMENDED</span>
+            <span class="badge badge-emerald">ZERO-INJECTION</span>
           </div>
           <div class="engine-card-body">
-            <p class="lang-en">Host-side <code>/proc/pid/maps</code> &amp; <code>/proc/pid/mem</code> extraction. Zero injection — completely invisible to anti-Frida and anti-debug checks.</p>
-            <p class="lang-zh">Host 侧解析 <code>/proc/pid/maps</code> 并直读 <code>/proc/pid/mem</code>，零注入进程，对 anti-Frida / anti-debug 完全免疫。</p>
+            <p class="lang-en">Host-side <code>/proc/&lt;pid&gt;/maps</code> &amp; <code>/proc/&lt;pid&gt;/mem</code> carving over root ADB. Zero userspace injection — immune to ptrace/Frida/Seccomp suicide traps.</p>
+            <p class="lang-zh">Host 侧经 Root 直读 <code>/proc/&lt;pid&gt;/maps</code> 与 <code>mem</code>，零进程注入，彻底免疫反 Frida / Seccomp / ptrace 自杀检测。</p>
             <ul>
-              <li><span class="lang-en">Multi-process child enumeration (<code>pgrep -P</code>)</span><span class="lang-zh">多进程子进程枚举（<code>pgrep -P</code>）</span></li>
-              <li><span class="lang-en">VDEX / OAT / CDEX container extraction (Android 5+)</span><span class="lang-zh">VDEX / OAT / CDEX 容器感知（Android 5+）</span></li>
-              <li><span class="lang-en">64KB sliding window DEX-in-DEX scan on <code>anon rw-p</code></span><span class="lang-zh">匿名 <code>rw-p</code> 区域 64KB 滑动窗口扫描 DEX-in-DEX</span></li>
-              <li><span class="lang-en">Smart wait (thread stabilization + logcat cues)</span><span class="lang-zh">智能等待（线程稳定化 + logcat 关键词检测）</span></li>
+              <li><span class="lang-en">Multi-process &amp; Zygote child tracking (<code>pgrep -P</code>)</span><span class="lang-zh">多进程与 Zygote 子进程追踪（<code>pgrep -P</code>）</span></li>
+              <li><span class="lang-en">Wiped-magic (<code>00 00 00 00</code>) headerless DEX carving</span><span class="lang-zh">头部抹零（无魔数）DEX 结构不变量雕刻还原</span></li>
+              <li><span class="lang-en">CDEX / VDEX / OAT &amp; 64 KiB sliding-window DEX-in-DEX</span><span class="lang-zh">CDEX / VDEX / OAT 容器与 64 KiB 滑窗扫描</span></li>
+              <li><span class="lang-en">Thread stabilization + logcat smart wait</span><span class="lang-zh">线程收敛稳定化 + logcat 智能时机等待</span></li>
             </ul>
             <a href="engine-memory.html" class="engine-link">
-              <span class="lang-en">Interactive Memory flow &rarr;</span>
-              <span class="lang-zh">查看 Memory 引擎流程图 &rarr;</span>
+              <span class="lang-en">Explore Memory Engine Architecture &rarr;</span>
+              <span class="lang-zh">查看 Memory 引擎架构详解 &rarr;</span>
             </a>
           </div>
         </div>
@@ -275,20 +218,20 @@
         <div class="engine-card e-frida">
           <div class="engine-card-head">
             <h3>Frida Engine</h3>
-            <span class="badge badge-amber">5 STRATEGIES</span>
+            <span class="badge badge-amber">5 STRATEGIES + DEEP</span>
           </div>
           <div class="engine-card-body">
-            <p class="lang-en">Dynamic instrumentation with 5 cooperative capture strategies, 7 pre-resume anti-detection hooks, and jailed-Gadget device guard.</p>
-            <p class="lang-zh">基于 Frida DBI 的五策略协同捕获体系，内置 7 项 resume 前同步生效的反检测绕过与越狱/Gadget USB 设备预检。</p>
+            <p class="lang-en">Stage-1 Seccomp signal guard + dual-module ART hooks (<code>libdexfile.so</code> &amp; <code>libart.so</code>) across Android 8–15 with 2 MiB chunked streaming.</p>
+            <p class="lang-zh">Stage-1 Seccomp 守护 + Android 8–15 双模块（<code>libdexfile.so</code> + <code>libart.so</code>）挂载与 2 MiB 分块流式回传。</p>
             <ul>
-              <li><span class="lang-en">S1–S4: MemScan, <code>DexFile::Open</code>, ClassLoader, <code>dlopen</code> SO</span><span class="lang-zh">S1–S4：内存扫描、<code>DexFile::Open</code>、ClassLoader、SO dump</span></li>
-              <li><span class="lang-en">S5: <code>ClassLinker::DefineClass</code> (FART-style hook)</span><span class="lang-zh">S5：<code>ClassLinker::DefineClass</code>（FART 风格类注册捕获）</span></li>
-              <li><span class="lang-en">7 anti-detect hooks shared with Active Invocation</span><span class="lang-zh">与主动调用共享 7 项统一反检测模块</span></li>
-              <li><span class="lang-en">Sanitized output paths + strict DEX header check</span><span class="lang-zh">安全路径清洗 + 严格 DEX 头部校验</span></li>
+              <li><span class="lang-en">S1–S5: MemScan, <code>OpenCommon</code>, ClassLoader, <code>dlopen</code>, <code>DefineClass</code></span><span class="lang-zh">S1–S5：内存扫描、<code>OpenCommon</code>、类加载器、SO 与 <code>DefineClass</code></span></li>
+              <li><span class="lang-en"><code>--deep</code> active method invocation + <code>CodeItem</code> backfill</span><span class="lang-zh"><code>--deep</code> 主动调用触发函数抽取壳还原回填</span></li>
+              <li><span class="lang-en">7 pre-resume anti-detection &amp; <code>/proc</code> stealth hooks</span><span class="lang-zh">7 项 resume 前同步生效的反检测与 <code>/proc</code> 隐身</span></li>
+              <li><span class="lang-en">Jailed / Gadget USB preflight guard</span><span class="lang-zh">Gadget 与非标准设备连接安全预检</span></li>
             </ul>
             <a href="engine-frida.html" class="engine-link" style="color:var(--amber);">
-              <span class="lang-en">Interactive Frida flow &rarr;</span>
-              <span class="lang-zh">查看 Frida 引擎流程图 &rarr;</span>
+              <span class="lang-en">Explore Frida Engine Architecture &rarr;</span>
+              <span class="lang-zh">查看 Frida 引擎架构详解 &rarr;</span>
             </a>
           </div>
         </div>
@@ -296,153 +239,221 @@
         <div class="engine-card e-ebpf">
           <div class="engine-card-head">
             <h3>eBPF Engine</h3>
-            <span class="badge badge-cyan">APEX-AWARE</span>
+            <span class="badge badge-cyan">KERNEL UPROBE</span>
           </div>
           <div class="engine-card-body">
-            <p class="lang-en">Kernel-space <code>bpftrace</code> uprobes on APEX <code>libdexfile.so</code> and <code>libart.so</code> with per-symbol probeability verification.</p>
-            <p class="lang-zh">内核态 <code>bpftrace</code> uprobe 挂钩 Android 10+ APEX <code>libdexfile.so</code> 与 <code>libart.so</code>，逐符号验证可探测性。</p>
+            <p class="lang-en">Kernel-space <code>bpftrace</code> uprobes on Android 10+ APEX <code>libdexfile.so</code> &amp; <code>libart.so</code> (Kernel &ge; 5.4) with zero userspace memory patches.</p>
+            <p class="lang-zh">内核态 <code>bpftrace</code> uprobe 挂钩 Android 10+ APEX <code>libdexfile.so</code> 与 <code>libart.so</code>（内核 &ge; 5.4），零用户态补丁痕迹。</p>
             <ul>
-              <li><span class="lang-en">Android 10+ APEX <code>libdexfile.so</code> auto-discovery</span><span class="lang-zh">Android 10+ APEX <code>libdexfile.so</code> 自动发现</span></li>
-              <li><span class="lang-en">Filters <code>UND</code> / non-<code>FUNC</code> / <code>0x0</code> &amp; strips <code>@@VERSION</code></span><span class="lang-zh">过滤 <code>UND</code>/非 <code>FUNC</code>/<code>0x0</code> 符号并清理 <code>@@VERSION</code></span></li>
-              <li><span class="lang-en"><code>bpftrace -l</code> verification + verified-only offset fallback</span><span class="lang-zh"><code>bpftrace -l</code> 逐项验证 + 安全偏移量回退</span></li>
-              <li><span class="lang-en">Omits unprobeable hooks cleanly without crashes</span><span class="lang-zh">自动剔除不可探测钩子，避免脚本挂载失败</span></li>
+              <li><span class="lang-en">APEX path &amp; symbol auto-discovery (<code>OpenCommon</code> / <code>LoadMethod</code>)</span><span class="lang-zh">Android 10+ APEX 路径与 C++ 导出符号自动解析</span></li>
+              <li><span class="lang-en">Filters <code>UND</code> / non-<code>FUNC</code> &amp; strips <code>@@VERSION</code></span><span class="lang-zh">过滤无效符号并自动剥离版本后缀</span></li>
+              <li><span class="lang-en"><code>bpftrace -l</code> pre-verification + safe offset fallback</span><span class="lang-zh"><code>bpftrace -l</code> 逐项探测校验与偏移回退</span></li>
+              <li><span class="lang-en">4 KiB block-aligned standard, CDEX &amp; wiped-header capture</span><span class="lang-zh">4 KiB 块对齐提取标准 DEX、CDEX 与抹头样本</span></li>
             </ul>
-            <a href="engine-ebpf.html" class="engine-link" style="color:var(--emerald);">
-              <span class="lang-en">Interactive eBPF flow &rarr;</span>
-              <span class="lang-zh">查看 eBPF 引擎流程图 &rarr;</span>
+            <a href="engine-ebpf.html" class="engine-link" style="color:var(--cyan);">
+              <span class="lang-en">Explore eBPF Engine Architecture &rarr;</span>
+              <span class="lang-zh">查看 eBPF 引擎架构详解 &rarr;</span>
             </a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Quick Start -->
-    <section class="section" id="quickstart">
-      <div class="section-label"><span class="lang-en">Quick Start</span><span class="lang-zh">快速上手</span></div>
-      <h2><span class="lang-en">Install &amp; Run in 60 Seconds</span><span class="lang-zh">60 秒完成安装与全流程运行</span></h2>
-      <div class="code-block"><pre><span class="comment"># 1. Install (core + Studio web UI + static analysis + Frida)</span>
-<span class="cmd">python3 -m venv</span> .venv &amp;&amp; <span class="cmd">source</span> .venv/bin/activate
-<span class="cmd">pip install</span> <span class="flag">-e ".[all]"</span>
-
-<span class="comment"># 2. Environment preflight &amp; guided wizard</span>
-<span class="cmd">unpack doctor</span>                                  <span class="comment"># verify ADB, root, Frida, eBPF, RE deps</span>
-<span class="cmd">unpack guide</span>                                   <span class="comment"># interactive onboarding wizard</span>
-
-<span class="comment"># 3. Static scan, deep inspection &amp; zero-device offline pipeline</span>
-<span class="cmd">unpack scan</span> app.apk <span class="flag">-v</span>                         <span class="comment"># 24 packers, version &amp; protection level</span>
-<span class="cmd">unpack inspect</span> app.apk                         <span class="comment"># manifest, signing, native ELF, DEX summary</span>
-<span class="cmd">unpack pipeline</span> app.apk <span class="flag">--mode offline --execute</span>
-
-<span class="comment"># 4. Live device unpacking, 10-step repair &amp; audit reporting</span>
-<span class="cmd">unpack dump</span> app.apk <span class="flag">--deep --report-html</span> report.html       <span class="comment"># scan -&gt; dispatch -&gt; dump -&gt; repair -&gt; verify</span>
-<span class="cmd">unpack report</span> ./unpacked/ <span class="flag">--apk</span> app.apk <span class="flag">--format sarif -o</span> audit.sarif
-
-<span class="comment"># 5. Built-in Multi-Provider AI &amp; Persistent Workspaces</span>
-<span class="cmd">unpack ai config</span> <span class="flag">--provider</span> deepseek <span class="flag">--model</span> deepseek-chat <span class="flag">--api-key</span> sk-...
-<span class="cmd">unpack ai analyze</span> app.apk <span class="flag">--save-workspace</span> default
-<span class="cmd">unpack workspace list</span>
-
-<span class="comment"># 6. Launch UNPACK Studio (7-view commercial Web workbench)</span>
-<span class="cmd">unpack web</span> <span class="flag">--port 8080</span></pre>
-      </div>
-    </section>
-
-    <!-- Benchmark -->
-    <section class="section">
-      <div class="section-label"><span class="lang-en">Real-Device Benchmark</span><span class="lang-zh">真机实测数据</span></div>
-      <h2><span class="lang-en">Verified on Production Hardened Apps</span><span class="lang-zh">真机环境与大型商业加固样本验证</span></h2>
+    <!-- 10-Step DEX Repair Pipeline -->
+    <section class="section section-tight" id="repair">
+      <div class="section-label"><span class="lang-en">Adversarial Post-Processing</span><span class="lang-zh">对抗级结构还原</span></div>
+      <h2><span class="lang-en">10-Step DEX Repair Pipeline</span><span class="lang-zh">10 步对抗级 DEX 修复流水线</span></h2>
       <p class="section-desc">
-        <span class="lang-en">Tested on Pixel 7 Pro (Android 13, Kernel 5.10) across 14 real-world APKs (150–230MB large APK average scan time &lt; 1s, 4–18x speedup).</span>
-        <span class="lang-zh">在 Pixel 7 Pro（Android 13, Kernel 5.10）上对 14 款真实商业 App 完成扫描与脱壳验证；150–230MB 大型 APK 平均扫描耗时 &lt; 1s（较早期提速 4–18x）。</span>
+        <span class="lang-en">Dumped DEX buffers frequently feature zeroed headers, compact CDEX containers, OOB section traps, or poisoned <code>debug_info_off</code> pointers designed to crash <code>jadx</code>. <code>unpack repair</code> normalizes every stage deterministically:</span>
+        <span class="lang-zh">内存中转储出的 DEX 往往带有抹零魔数、CDEX 紧凑结构、越界指针或专门令 <code>jadx</code> 崩溃的畸形调试偏移。<code>unpack repair</code> 按 10 步确定性顺序逐层净化还原：</span>
       </p>
 
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th><span class="lang-en">Packer</span><span class="lang-zh">加固厂商</span></th>
-              <th><span class="lang-en">Detected</span><span class="lang-zh">检出样本</span></th>
-              <th><span class="lang-en">Version</span><span class="lang-zh">版本识别</span></th>
-              <th><span class="lang-en">Protection Level</span><span class="lang-zh">保护等级</span></th>
-              <th><span class="lang-en">Scan Time</span><span class="lang-zh">扫描耗时</span></th>
+              <th>#</th>
+              <th><span class="lang-en">Repair Pass</span><span class="lang-zh">修复阶段</span></th>
+              <th><span class="lang-en">Adversarial Corruption Defeated</span><span class="lang-zh">解决的对抗破坏问题</span></th>
             </tr>
           </thead>
           <tbody>
-            <tr><td class="hl"><span class="lang-en">Bangbang Enterprise</span><span class="lang-zh">梆梆安全</span></td><td class="mono">1 app</td><td><span class="lang-en">Enterprise</span><span class="lang-zh">企业版</span></td><td><span class="lang-en">Function extraction</span><span class="lang-zh">函数抽取</span></td><td class="mono">0.2s</td></tr>
-            <tr><td class="hl"><span class="lang-en">Aliyun / Jaq</span><span class="lang-zh">阿里聚安全</span></td><td class="mono">2 apps</td><td>v1</td><td><span class="lang-en">Function extraction / DEX enc</span><span class="lang-zh">函数抽取 / DEX 加密</span></td><td class="mono">0.5s</td></tr>
-            <tr><td class="hl"><span class="lang-en">NetEase Shield</span><span class="lang-zh">网易易盾</span></td><td class="mono">3 apps</td><td>v2</td><td><span class="lang-en">Function extraction / DEX enc</span><span class="lang-zh">函数抽取 / DEX 加密</span></td><td class="mono">0.7s</td></tr>
-            <tr><td class="hl"><span class="lang-en">Tencent Legu</span><span class="lang-zh">腾讯乐固</span></td><td class="mono">1 app</td><td>&mdash;</td><td><span class="lang-en">DEX encryption</span><span class="lang-zh">DEX 加密</span></td><td class="mono">1.0s</td></tr>
-            <tr><td><span class="lang-en">Unpacked / Clean</span><span class="lang-zh">未加壳</span></td><td class="mono">7 apps</td><td>&mdash;</td><td>&mdash;</td><td class="mono">0.1–0.4s</td></tr>
+            <tr><td class="mono hl">01</td><td><strong>CDEX &rarr; Standard DEX</strong></td><td><span class="lang-en">Unpacks Android 9+ <code>cdex001</code> compact headers &amp; shared data tables into standard <code>dex\n035\0</code></span><span class="lang-zh">将 Android 9+ <code>cdex001</code> 紧凑头与共享数据区还原为标准 DEX 格式</span></td></tr>
+            <tr><td class="mono hl">02</td><td><strong>Wiped Magic Restoration</strong></td><td><span class="lang-en">Restores zeroed <code>00 00 00 00</code> magic bytes after verifying endian tag &amp; header structural invariants</span><span class="lang-zh">在严格验证字节序标记与头部结构不变量后，恢复被壳抹零的 <code>dex\n035\0</code> 魔数</span></td></tr>
+            <tr><td class="mono hl">03</td><td><strong>Header Size Sync</strong></td><td><span class="lang-en">Reconciles <code>file_size</code>, <code>header_size</code>, <code>data_off</code>, and <code>data_size</code> with actual buffer length</span><span class="lang-zh">修正被篡改的 <code>file_size</code>、<code>data_off</code> 与 <code>data_size</code> 头部尺寸字段</span></td></tr>
+            <tr><td class="mono hl">04</td><td><strong>OOB Section Sanitization</strong></td><td><span class="lang-en">Clamps or zeroes out-of-bounds section table offsets before downstream parsers dereference them</span><span class="lang-zh">前置净化越界 Section 表偏移指针，消除解析器越界崩溃陷阱</span></td></tr>
+            <tr><td class="mono hl">05</td><td><strong>EOF Truncation Recovery</strong></td><td><span class="lang-en">Safely clears dangling item pointers cut off at anonymous memory mapping boundaries</span><span class="lang-zh">安全清理因内存映射边界截断导致的尾部悬空偏移</span></td></tr>
+            <tr><td class="mono hl">06</td><td><strong><code>map_list</code> Synchronization</strong></td><td><span class="lang-en">Cross-checks and rebuilds <code>map_list</code> type descriptors against header item counts</span><span class="lang-zh">同步校验并重建 <code>map_list</code> 条目计数与偏移一致性</span></td></tr>
+            <tr><td class="mono hl">07</td><td><strong>4-Byte <code>CodeItem</code> Alignment</strong></td><td><span class="lang-en">Enforces strict 4-byte alignment across Dalvik method <code>CodeItem</code> payloads</span><span class="lang-zh">强制修正方法体 <code>CodeItem</code> 的 4 字节对齐约束</span></td></tr>
+            <tr><td class="mono hl">08</td><td><strong><code>debug_info_off</code> Bomb Cleanup</strong></td><td><span class="lang-en">Strips malformed ULEB128 debug info offsets injected specifically to crash <code>jadx</code> / <code>baksmali</code></span><span class="lang-zh">剥离专门针对 <code>jadx</code> / <code>baksmali</code> 构造的畸形调试信息反编译炸弹</span></td></tr>
+            <tr><td class="mono hl">09</td><td><strong>Extracted Stub &amp; FART Merge</strong></td><td><span class="lang-en">Flags residual <code>NOP</code>-filled extracted methods and merges FART active-invocation <code>CodeItem</code> dumps</span><span class="lang-zh">标记函数抽取残留 <code>NOP</code> 空桩，并择优回填主动调用捕获的真实 <code>CodeItem</code> 字节码</span></td></tr>
+            <tr><td class="mono hl">10</td><td><strong>SHA-1 &amp; Adler32 Recompute</strong></td><td><span class="lang-en">Recalculates cryptographic 20-byte SHA-1 signature and 32-bit Adler32 header checksum</span><span class="lang-zh">重算 20 字节 SHA-1 签名摘要与 32 位 Adler32 头部校验和，通过 ART 与反编译器强校验</span></td></tr>
           </tbody>
         </table>
       </div>
+    </section>
 
-      <div class="grid-2" style="margin-top:1.25rem;">
+    <!-- Copyable CLI Quick Start -->
+    <section class="section" id="quickstart">
+      <div class="section-label"><span class="lang-en">Copyable CLI Workflows</span><span class="lang-zh">一键复制 CLI 实战命令</span></div>
+      <h2><span class="lang-en">Install &amp; Run Across 4 Production Scenarios</span><span class="lang-zh">30 秒安装与四大核心场景速查</span></h2>
+
+      <div class="grid-2">
+        <div>
+          <h3 style="margin-bottom:0.5rem; font-size:0.95rem;"><span class="lang-en">1. Installation &amp; Environment Preflight</span><span class="lang-zh">1. 环境安装与引擎体检</span></h3>
+          <div class="code-block"><pre><span class="cmd">git clone</span> https://github.com/overkazaf/unpack.git &amp;&amp; <span class="cmd">cd</span> unpack
+<span class="cmd">python3 -m venv</span> .venv &amp;&amp; <span class="cmd">source</span> .venv/bin/activate
+<span class="cmd">pip install</span> <span class="flag">-e ".[web,analysis]"</span>   <span class="comment"># Static RE + Web Studio (no phone)</span>
+<span class="cmd">pip install</span> <span class="flag">-e ".[all]"</span>            <span class="comment"># Full suite incl. Frida engine</span>
+<span class="cmd">unpack doctor</span>                      <span class="comment"># Check ADB, Root, Frida, eBPF</span></pre></div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom:0.5rem; font-size:0.95rem;"><span class="lang-en">2. Zero-Device Static Triage &amp; Offline AI</span><span class="lang-zh">2. 无真机纯静态审计与免 Key AI</span></h3>
+          <div class="code-block"><pre><span class="cmd">unpack scan</span> app.apk <span class="flag">-v</span>
+<span class="cmd">unpack inspect</span> app.apk
+<span class="cmd">unpack ioc</span> app.apk <span class="flag">--severity high</span>
+<span class="cmd">unpack disasm</span> app.apk <span class="flag">"com.example.App::onCreate"</span>
+<span class="cmd">unpack ai analyze</span> app.apk <span class="flag">--provider offline</span></pre></div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom:0.5rem; font-size:0.95rem;"><span class="lang-en">3. 3-Engine Dynamic Unpacking &amp; 4096B Repack</span><span class="lang-zh">3. 真机动态脱壳、修复与重打包</span></h3>
+          <div class="code-block"><pre><span class="cmd">unpack dump</span> app.apk <span class="flag">-o</span> ./unpacked                  <span class="comment"># Auto-dispatch</span>
+<span class="cmd">unpack dump</span> app.apk <span class="flag">-o</span> ./unpacked <span class="flag">-e memory</span>        <span class="comment"># Zero-injection</span>
+<span class="cmd">unpack dump</span> app.apk <span class="flag">-o</span> ./unpacked <span class="flag">-e frida --deep</span>  <span class="comment"># Active invoke</span>
+<span class="cmd">unpack vmp</span> ./unpacked/
+<span class="cmd">unpack repack</span> app.apk ./unpacked/ <span class="flag">-o</span> ./repacked</pre></div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom:0.5rem; font-size:0.95rem;"><span class="lang-en">4. Web Studio, Batch CI/CD &amp; SARIF 2.1.0</span><span class="lang-zh">4. Web 工作台、批量扫描与 SARIF 报告</span></h3>
+          <div class="code-block"><pre><span class="cmd">unpack web</span> <span class="flag">--port 8080</span>                             <span class="comment"># 7-view Studio</span>
+<span class="cmd">unpack scan</span> ./apks/ <span class="flag">--batch --summary -o</span> scan.jsonl
+<span class="cmd">unpack ioc</span> app.apk <span class="flag">-F sarif -o</span> iocs.sarif
+<span class="cmd">unpack report</span> ./unpacked/ <span class="flag">--apk</span> app.apk <span class="flag">-F html -o</span> audit.html
+<span class="cmd">unpack workspace list</span></pre></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Studio & Sanitized Production Showcase -->
+    <section class="section" id="showcase">
+      <div class="section-label"><span class="lang-en">Workbench &amp; Field Validation</span><span class="lang-zh">工作台与真实样本实测</span></div>
+      <h2><span class="lang-en">UNPACK Studio + Sanitized Production Case Studies</span><span class="lang-zh">UNPACK Studio 七视图与头部商业应用脱敏实测</span></h2>
+      <p class="section-desc">
+        <span class="lang-en">Validated both offline on mega-scale commercial APKs (169 MB 19-DEX hardened VMP app &amp; 340 MB 54-DEX 242-SO short-video app with zero false positives) and live on Pixel 7 Pro (Android 13, Kernel 5.10).</span>
+        <span class="lang-zh">同时在无真机超大型商业包（169 MB 易盾 VMP 样本、340 MB 54-DEX 242-SO 短视频零误报样本）与 Pixel 7 Pro 真机（Android 13, Kernel 5.10）上完成端到端验证。</span>
+      </p>
+
+      <div class="grid-2" style="margin-bottom:1.5rem;">
         <div class="card">
           <div class="card-header">
-            <h3><span class="lang-en">NetEase Cloud Music (NetEase Shield v2)</span><span class="lang-zh">网易云音乐（网易易盾 v2）</span></h3>
+            <h3><span class="lang-en">Case A: 169 MB Hardened Music App (Yidun v2 VMP)</span><span class="lang-zh">案例 A：169 MB 商业音乐 App（网易易盾 v2 VMP）</span></h3>
+            <span class="badge badge-rose">ANTI-FRIDA: HIGH</span>
+          </div>
+          <img src="screenshots/case-music-studio-scan.png" alt="UNPACK Studio Scan Evidence Matrix" style="width:100%; border-radius:8px; border:1px solid var(--border); margin:0.6rem 0;">
+          <p class="lang-en">Pinpoints NetEase Yidun v2 VMP (<code>74%</code> confidence) alongside React Native (Hermes), recommends <code>ebpf --deep</code> routing, and disassembles stub DEX entry points in-browser.</p>
+          <p class="lang-zh">精准识别网易易盾 v2 VMP（置信度 <code>74%</code>）并消歧 React Native (Hermes)，自动推荐 <code>ebpf --deep</code> 脱壳路线，支持浏览器内三栏反汇编。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3><span class="lang-en">Case B: 340 MB / 54-DEX / 242-SO Short-Video App</span><span class="lang-zh">案例 B：340 MB / 54 DEX / 242 SO 超大型短视频 App</span></h3>
+            <span class="badge badge-emerald">0 FALSE POSITIVES</span>
+          </div>
+          <img src="screenshots/case-video-studio-native.png" alt="UNPACK Studio 242 Native ELF64 Analysis" style="width:100%; border-radius:8px; border:1px solid var(--border); margin:0.6rem 0;">
+          <p class="lang-en">Suppresses benign Unity IL2CPP (<code>libmain.so</code>) &amp; Compose packer false alarms while uncovering <strong>9 Native-VMP <code>.so</code> libraries</strong> and <strong>92 JNI-VMP stubs</strong> across 33,445 main-DEX methods.</p>
+          <p class="lang-zh">自动抑制 Unity IL2CPP (<code>libmain.so</code>) 与 Compose 良性特征误报，同时穿透检出 <strong>9 个 Native-VMP 动态库</strong>与主 DEX 中的 <strong>92 个 VMP 分发桩</strong>。</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3><span class="lang-en">Live Unpack: NetEase Shield v2 (Pixel 7 Pro)</span><span class="lang-zh">真机脱壳：网易易盾 v2（Pixel 7 Pro）</span></h3>
             <span class="badge badge-emerald">MEMORY ENGINE</span>
           </div>
           <p class="mono" style="color:var(--cyan); font-size:0.95rem; font-weight:700;">18 DEX · 150 MB · 19.6s · 96.2% coverage</p>
           <p style="margin-top:0.4rem;">
-            <span class="lang-en">327,660 classes &amp; 1.86M methods extracted zero-injection without triggering anti-Frida termination.</span>
-            <span class="lang-zh">零注入提取 327,660 个类与 186 万方法，全程无触发网易易盾 anti-Frida 强退检测。</span>
+            <span class="lang-en">327,660 classes &amp; 1.86M methods carved zero-injection via <code>/proc/pid/mem</code> without triggering RASP termination.</span>
+            <span class="lang-zh">经 <code>/proc/pid/mem</code> 零注入提取 327,660 个类与 186 万方法，全程未触发 anti-Frida 强退检测。</span>
           </p>
         </div>
         <div class="card">
           <div class="card-header">
-            <h3><span class="lang-en">Kugou Music (164 MB Production APK)</span><span class="lang-zh">酷狗音乐（164 MB 生产包）</span></h3>
-            <span class="badge badge-emerald">31/31 PASS</span>
+            <h3><span class="lang-en">Live Unpack: 164 MB Multi-DEX APK (Pixel 7 Pro)</span><span class="lang-zh">真机脱壳：164 MB 多 DEX 商业包（Pixel 7 Pro）</span></h3>
+            <span class="badge badge-emerald">31/31 VERIFIED</span>
           </div>
-          <p class="mono" style="color:var(--emerald); font-size:0.95rem; font-weight:700;">31 DEX · 164 MB · 33.7s · 31/31 verified</p>
+          <p class="mono" style="color:var(--emerald); font-size:0.95rem; font-weight:700;">31 DEX · 164 MB · 33.7s · 10-Step Repaired</p>
           <p style="margin-top:0.4rem;">
-            <span class="lang-en">End-to-end VDEX container extraction followed by 10-step repair and integrity verification.</span>
-            <span class="lang-zh">端到端完成 VDEX 容器提取、10 步修复与完整性校验，全部 31 个 DEX 通过验证。</span>
+            <span class="lang-en">End-to-end VDEX/CDEX container extraction followed by 10-step structural repair; all 31 DEX files pass integrity verification.</span>
+            <span class="lang-zh">端到端完成容器提取与 10 步对抗修复，全部 31 个 DEX 100% 通过完整性门禁校验。</span>
           </p>
         </div>
       </div>
     </section>
 
-    <!-- 24 Supported Packers -->
-    <section class="section section-tight">
-      <div class="section-label"><span class="lang-en">Signature Coverage</span><span class="lang-zh">特征库覆盖</span></div>
-      <h2><span class="lang-en">24 Supported Android Packers</span><span class="lang-zh">支持 24 家主流加固方案</span></h2>
+    <!-- 24 Core + 6 Global = 30 Packers + 8 Frameworks -->
+    <section class="section section-tight" id="vendors">
+      <div class="section-label"><span class="lang-en">Signature Matrix (30 Packers + 8 Frameworks)</span><span class="lang-zh">特征矩阵（30 家加固壳 + 8 大框架消歧）</span></div>
+      <h2><span class="lang-en">24 Core Android Packers + 6 Global RASP/VMP Extensions</span><span class="lang-zh">24 家核心加固特征库 + 6 家国际/平台级 RASP 扩展</span></h2>
+      <p class="section-desc">
+        <span class="lang-en">Every vendor signature in <code>core/signatures.py</code> encodes multi-dimensional SO, asset, stub-class, DEX-prefix, certificate, VMP/DEX2C, and anti-Frida hostility indicators:</span>
+        <span class="lang-zh"><code>core/signatures.py</code> 为每家厂商编码了 SO、资源、入口类、DEX 前缀、签名证书、VMP/DEX2C 指标与反 Frida 对抗等级：</span>
+      </p>
+
+      <h3 style="font-size:0.92rem; margin:0.6rem 0; color:var(--cyan);"><span class="lang-en">Core 24-Vendor Signature Matrix</span><span class="lang-zh">核心 24 家主流加固厂商矩阵</span></h3>
       <div class="tag-grid">
-        <span class="packer-tag">360加固保 v1–v4</span>
-        <span class="packer-tag">腾讯乐固 v1–v3</span>
-        <span class="packer-tag">腾讯御安全</span>
-        <span class="packer-tag">梆梆安全</span>
-        <span class="packer-tag">爱加密 v1–v3</span>
-        <span class="packer-tag">网易易盾 v1–v2</span>
-        <span class="packer-tag">百度加固</span>
-        <span class="packer-tag">阿里聚安全</span>
-        <span class="packer-tag">娜迦加固</span>
-        <span class="packer-tag">通付盾</span>
-        <span class="packer-tag">几维安全</span>
-        <span class="packer-tag">海云安</span>
-        <span class="packer-tag">中国移动加固</span>
-        <span class="packer-tag">珊瑚灵御</span>
-        <span class="packer-tag">瑞星</span>
-        <span class="packer-tag">顶象</span>
-        <span class="packer-tag">盛大加固</span>
-        <span class="packer-tag">网秦</span>
-        <span class="packer-tag">UU安全</span>
+        <span class="packer-tag">360加固保 (Qihoo v1–v4)</span>
+        <span class="packer-tag">腾讯乐固 (Tencent Legu v1–v3)</span>
+        <span class="packer-tag">腾讯御安全 (YuAnQuan)</span>
+        <span class="packer-tag">梆梆安全 (Bangbang / SecNeo)</span>
+        <span class="packer-tag">爱加密 (Ijiami v1–v3)</span>
+        <span class="packer-tag">网易易盾 (NetEase Yidun v1–v2)</span>
+        <span class="packer-tag">百度加固 (Baidu Protect)</span>
+        <span class="packer-tag">阿里聚安全 (Aliyun JAQ)</span>
+        <span class="packer-tag">娜迦加固 (Naga)</span>
+        <span class="packer-tag">通付盾 (Payegis)</span>
+        <span class="packer-tag">几维安全 (Kiwisec)</span>
+        <span class="packer-tag">海云安 (Haiyunan)</span>
+        <span class="packer-tag">中国移动加固 (CMCC VMP)</span>
+        <span class="packer-tag">珊瑚灵御 (Coral Security)</span>
+        <span class="packer-tag">瑞星加固 (Rising)</span>
+        <span class="packer-tag">顶象加固 (Dingxiang x3g VMP)</span>
+        <span class="packer-tag">盛大加固 (Shanda)</span>
+        <span class="packer-tag">网秦加固 (NetQin)</span>
+        <span class="packer-tag">UU安全 (UUSafe)</span>
         <span class="packer-tag">apktoolplus</span>
-        <span class="packer-tag">DexProtector</span>
+        <span class="packer-tag">DexProtector (v1–v9+)</span>
         <span class="packer-tag">APKProtect</span>
-        <span class="packer-tag">LIAPP</span>
-        <span class="packer-tag">AppSealing</span>
+        <span class="packer-tag">LIAPP (Egg / RASP)</span>
+        <span class="packer-tag">AppSealing (CoVault)</span>
+      </div>
+
+      <h3 style="font-size:0.92rem; margin:1.1rem 0 0.6rem; color:var(--amber);"><span class="lang-en">+6 Enterprise &amp; Global Platform Protectors + 8 Disambiguated Frameworks</span><span class="lang-zh">+6 家企业与国际平台级保护 + 8 大跨平台框架自动消歧</span></h3>
+      <div class="tag-grid">
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Google Play Pairip (VMRunner)</span>
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Promon SHIELD</span>
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Guardsquare DexGuard</span>
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Appdome ONESHIELD</span>
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Digital.ai Arxan GuardIT</span>
+        <span class="packer-tag" style="border-color:var(--amber-border); color:var(--amber);">Virbox Protector (深思数盾)</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Flutter</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Unity (IL2CPP)</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">React Native (Hermes)</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Kotlin / Compose</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Xamarin / .NET MAUI</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Cordova / Capacitor</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Unreal Engine</span>
+        <span class="packer-tag" style="border-color:var(--emerald-border); color:var(--emerald);">Cocos2d</span>
       </div>
     </section>
 
-    <!-- Feature Comparison Matrix (Fixed & Complete) -->
+    <!-- Feature Comparison Matrix -->
     <section class="section">
-      <div class="section-label"><span class="lang-en">Comparison</span><span class="lang-zh">生态对比</span></div>
-      <h2><span class="lang-en">Feature Matrix vs Open-Source Unpackers</span><span class="lang-zh">与主流开源脱壳工具的功能矩阵对比</span></h2>
-      <p class="section-desc">
-        <span class="lang-en">UNPACK focuses on a no-ROM-flash, multi-engine + post-unpack analysis workbench, complementing ART-modified ROM tools like r0dump / FART.</span>
-        <span class="lang-zh">UNPACK 聚焦免刷机路线下的三引擎自动化与脱壳后全栈分析工作台，与 r0dump / FART 等 ART 源码修改路线互为补充。</span>
-      </p>
+      <div class="section-label"><span class="lang-en">Open-Source Benchmark</span><span class="lang-zh">开源生态对标</span></div>
+      <h2><span class="lang-en">Feature Matrix vs Open-Source Android Unpackers</span><span class="lang-zh">与主流开源脱壳工具的全维度对比</span></h2>
 
       <div class="table-wrap">
         <table class="data-table" style="min-width:780px;">
@@ -452,55 +463,50 @@
               <th style="color:var(--cyan);">UNPACK</th>
               <th>frida-dexdump</th>
               <th>BlackDex</th>
-              <th>r0dump</th>
+              <th>FART / r0dump</th>
               <th>clsdumper</th>
-              <th>BPFDex</th>
+              <th>eBPFDexDumper</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><span class="lang-en">Packer Identification</span><span class="lang-zh">壳厂商识别</span></td>
-              <td class="hl"><span class="lang-en">24 vendors + version</span><span class="lang-zh">24 厂商 + 版本</span></td>
+              <td><span class="lang-en">Packer &amp; Framework ID</span><span class="lang-zh">壳识别与框架消歧</span></td>
+              <td class="hl"><span class="lang-en">30 packers + 8 frameworks</span><span class="lang-zh">30 壳 + 8 框架零误报</span></td>
               <td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>behavioral</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Unpack Engines</span><span class="lang-zh">脱壳引擎</span></td>
-              <td class="hl"><span class="lang-en">3 (auto-dispatch)</span><span class="lang-zh">3 引擎自动调度</span></td>
-              <td>1 (Frida)</td><td>1 (cookie)</td><td>1 (ART mod)</td><td>1 (Frida 9)</td><td>1 (eBPF)</td>
+              <td><span class="lang-en">Runtime Engines</span><span class="lang-zh">运行时脱壳引擎</span></td>
+              <td class="hl"><span class="lang-en">3 (Memory / Frida / eBPF)</span><span class="lang-zh">3 引擎自动调度</span></td>
+              <td>1 (Frida)</td><td>1 (cookie)</td><td>1 (ART ROM)</td><td>1 (Frida)</td><td>1 (eBPF)</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Active Invocation</span><span class="lang-zh">主动调用（函数抽取）</span></td>
-              <td class="ok"><span class="lang-en">Frida + Frida-free + CodeItem merge</span><span class="lang-zh">Frida + 免 Frida + CodeItem 合并</span></td>
-              <td>&mdash;</td><td>deep mode</td><td class="hl">FART-style</td><td>partial</td><td>&mdash;</td>
+              <td><span class="lang-en">Active Invocation (<code>--deep</code>)</span><span class="lang-zh">主动调用（函数抽取还原）</span></td>
+              <td class="ok"><span class="lang-en">Active invoke + CodeItem merge</span><span class="lang-zh">主动调用 + CodeItem 择优回填</span></td>
+              <td>&mdash;</td><td>deep cookie</td><td class="hl">Native ART</td><td>partial</td><td>&mdash;</td>
             </tr>
             <tr>
-              <td><span class="lang-en">DEX Repair</span><span class="lang-zh">DEX 修复</span></td>
-              <td class="ok"><span class="lang-en">10-step pipeline + diff</span><span class="lang-zh">10 步流水线 + Diff</span></td>
-              <td>&mdash;</td><td>partial</td><td class="hl">DEX rebuild</td><td>&mdash;</td><td>&mdash;</td>
+              <td><span class="lang-en">Wiped-Magic &amp; CDEX Repair</span><span class="lang-zh">抹头还原与 DEX 修复</span></td>
+              <td class="ok"><span class="lang-en">10-step adversarial pipeline + diff</span><span class="lang-zh">10 步对抗流水线 + Diff</span></td>
+              <td>&mdash;</td><td>partial</td><td>external script</td><td>&mdash;</td><td>&mdash;</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Anti-Detection</span><span class="lang-zh">反检测绕过</span></td>
-              <td class="hl"><span class="lang-en">7 hooks (pre-resume)</span><span class="lang-zh">7 项统一绕过</span></td>
-              <td>&mdash;</td><td>N/A</td><td>N/A (ROM)</td><td>3 hooks</td><td>N/A</td>
+              <td><span class="lang-en">Anti-Detection &amp; Seccomp</span><span class="lang-zh">反检测与 Seccomp 守护</span></td>
+              <td class="hl"><span class="lang-en">Stage-1 Seccomp + 7 hooks + 0-inject</span><span class="lang-zh">Seccomp 守护 + 7 绕过 + 零注入</span></td>
+              <td>&mdash;</td><td>N/A</td><td>N/A (ROM)</td><td>3 hooks</td><td>Kernel-only</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Zero Injection / No ROM Flash</span><span class="lang-zh">零注入 / 免刷机</span></td>
-              <td class="ok">Memory &amp; eBPF / Yes</td>
-              <td>No / Yes</td><td>Yes / Yes</td><td class="bad">ROM required</td><td>No / Yes</td><td>Yes / Yes</td>
+              <td><span class="lang-en">No Custom ROM Flash</span><span class="lang-zh">免刷定制 ROM</span></td>
+              <td class="ok"><span class="lang-en">Yes (Android 8–15)</span><span class="lang-zh">免刷机 (Android 8–15)</span></td>
+              <td>Yes</td><td>Yes</td><td class="bad">Custom ROM</td><td>Yes</td><td>Yes</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Post-Unpack RE</span><span class="lang-zh">脱壳后分析</span></td>
-              <td class="ok"><span class="lang-en">Disasm, XRef, VMP, Native ELF, Repack, FART</span><span class="lang-zh">反汇编 / XRef / VMP / ELF / 重打包 / FART</span></td>
+              <td><span class="lang-en">Post-Unpack Disasm &amp; VMP</span><span class="lang-zh">脱壳后反汇编与 VMP 审计</span></td>
+              <td class="ok"><span class="lang-en">256-op Disasm, XRef, VMP, ELF, IOC</span><span class="lang-zh">全指令反汇编 / XRef / VMP / ELF / IOC</span></td>
               <td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td>
             </tr>
             <tr>
-              <td><span class="lang-en">Web Workbench &amp; Workspaces</span><span class="lang-zh">Web 工作台与工作区</span></td>
-              <td class="ok"><span class="lang-en">UNPACK Studio (7 views) + SQLite</span><span class="lang-zh">Studio 7 视图 + SQLite 持久化</span></td>
-              <td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td>
-            </tr>
-            <tr>
-              <td><span class="lang-en">AI &amp; Audit Reporting</span><span class="lang-zh">AI 研判与合规报告</span></td>
-              <td class="ok"><span class="lang-en">7 LLM providers + HTML/MD/JSON/SARIF 2.1.0</span><span class="lang-zh">7 大模型内置引擎 + HTML/MD/JSON/SARIF 2.1.0</span></td>
+              <td><span class="lang-en">Web Studio, Offline AI &amp; SARIF</span><span class="lang-zh">Web 工作台、离线 AI 与 SARIF</span></td>
+              <td class="ok"><span class="lang-en">7-view Studio + Offline/7-LLM + SARIF</span><span class="lang-zh">7 视图 Studio + 免 Key/7 模型 + SARIF</span></td>
               <td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td>
             </tr>
           </tbody>
@@ -508,26 +514,24 @@
       </div>
     </section>
 
-    <!-- References -->
+    <!-- Related Ecosystem -->
     <section class="section section-tight">
-      <div class="section-label"><span class="lang-en">Acknowledgments</span><span class="lang-zh">参考项目</span></div>
-      <h2><span class="lang-en">Community Inspiration</span><span class="lang-zh">社区开源参考</span></h2>
+      <div class="section-label"><span class="lang-en">Related Ecosystem</span><span class="lang-zh">同源逆向与安全 AI 生态</span></div>
+      <h2><span class="lang-en">Sibling Projects by @overkazaf</span><span class="lang-zh">@overkazaf 逆向工程与安全 AI 开源矩阵</span></h2>
       <div class="ref-grid">
-        <a href="https://github.com/CodingGay/BlackDex" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">BlackDex</div><div class="ref-desc">DexFile cookie + standalone</div></div><span class="ref-stars">&#9733; 6.4k</span></a>
-        <a href="https://github.com/hluwa/frida-dexdump" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">frida-dexdump</div><div class="ref-desc">Frida memory scan</div></div><span class="ref-stars">&#9733; 4.6k</span></a>
-        <a href="https://github.com/hanbinglengyue/FART" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">FART</div><div class="ref-desc">ART active invocation</div></div><span class="ref-stars">&#9733; 2.7k</span></a>
-        <a href="https://github.com/DrizzleRisk/drizzleDumper" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">drizzleDumper</div><div class="ref-desc">ptrace memory scan</div></div><span class="ref-stars">&#9733; 2.4k</span></a>
-        <a href="https://github.com/lasting-yang/frida_dump" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">frida_dump</div><div class="ref-desc">DEX + SO dump</div></div><span class="ref-stars">&#9733; 2.1k</span></a>
-        <a href="https://github.com/tiwe0/r0dump" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">r0dump</div><div class="ref-desc">FART successor, Android 16</div></div><span class="ref-stars">active</span></a>
-        <a href="https://github.com/LLeavesG/eBPFDexDumper" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">eBPFDexDumper</div><div class="ref-desc">Kernel-level eBPF dump</div></div><span class="ref-stars">eBPF</span></a>
-        <a href="https://github.com/TheQmaks/clsdumper" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">clsdumper</div><div class="ref-desc">Multi-strategy + anti-detect</div></div><span class="ref-stars">active</span></a>
+        <a href="https://github.com/overkazaf/D810G" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">D810G</div><div class="ref-desc"><span class="lang-en">Ghidra 11.x OLLVM/Tigress/96-rule Z3 MBA/VM deobfuscator</span><span class="lang-zh">Ghidra 11.x 控制流反平坦化、96 规则 Z3 MBA 与 VM 反混淆框架</span></div></div><span class="ref-stars">Ghidra + CLI</span></a>
+        <a href="https://github.com/overkazaf/qwen4-distill-frida17" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">qwen4-distill-frida17</div><div class="ref-desc"><span class="lang-en">GLM-5.4 (754B) &rarr; Qwen4-35B-A3B .so + Frida 17 distillation</span><span class="lang-zh">GLM-5.4 &rarr; Qwen4-35B-A3B 的 .so 静态契约 + Frida 17 蒸馏实战</span></div></div><span class="ref-stars">L4 + M5</span></a>
+        <a href="https://github.com/overkazaf/cap" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">cap</div><div class="ref-desc"><span class="lang-en">Binary capability &amp; behavioral triage toolkit</span><span class="lang-zh">高速二进制行为能力识别与逆向分诊工具</span></div></div><span class="ref-stars">RE</span></a>
+        <a href="https://github.com/overkazaf/re-agent" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">re-agent</div><div class="ref-desc"><span class="lang-en">Autonomous AI reverse-engineering workflow agent</span><span class="lang-zh">AI 驱动的自主逆向工程分析智能体</span></div></div><span class="ref-stars">Agent</span></a>
+        <a href="https://github.com/overkazaf/Ponce4Ghidra" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">Ponce4Ghidra &amp; *4Ghidra</div><div class="ref-desc"><span class="lang-en">Symbolic taint, Structor, VulnHunter &amp; FuzzGen for Ghidra</span><span class="lang-zh">面向 Ghidra 的符号污点、结构体恢复、漏洞狩猎与 Fuzz 套件</span></div></div><span class="ref-stars">*4Ghidra</span></a>
+        <a href="https://github.com/CodingGay/BlackDex" target="_blank" rel="noopener" class="ref-item"><div><div class="ref-name">BlackDex / FART / frida-dexdump</div><div class="ref-desc"><span class="lang-en">Community Android unpacking pioneers acknowledged</span><span class="lang-zh">致敬移动安全社区经典脱壳研究先驱</span></div></div><span class="ref-stars">OSS</span></a>
       </div>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <div>UNPACK v0.1.0 &bull; MIT License &bull; <span class="lang-en">Commercial-Grade Android Unpacking &amp; RE Platform</span><span class="lang-zh">商业级 Android 脱壳与逆向分析平台</span></div>
+      <div>UNPACK v0.1.0 &bull; MIT License &bull; <span class="lang-en">Commercial-Grade Android Unpacking, 10-Step DEX Repair &amp; RE Workbench</span><span class="lang-zh">商业级 Android 查壳、三引擎脱壳、10 步 DEX 修复与逆向工作台</span></div>
       <div class="footer-links">
         <a href="index.html"><span class="lang-en">Home</span><span class="lang-zh">首页</span></a>
         <a href="architecture.html"><span class="lang-en">Architecture</span><span class="lang-zh">架构</span></a>
