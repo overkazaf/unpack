@@ -8,7 +8,19 @@
   <meta property="og:title" content="UNPACK Memory Engine — Zero-Injection Android Unpacker">
   <meta property="og:description" content="Multi-process /proc/pid/mem scanning with VDEX/OAT/CDEX awareness and sliding DEX-in-DEX detection.">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2350fa7b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pref-theme') || localStorage.getItem('unpack-docs-theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        var p = new URLSearchParams(window.location.search).get('lang');
+        var l = p || localStorage.getItem('pref-lang') || localStorage.getItem('unpack-docs-lang');
+        if (!l) l = ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+        document.documentElement.setAttribute('data-lang', l === 'zh' ? 'zh' : 'en');
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -83,78 +95,78 @@
         <div class="diagram-scroll">
           <svg viewBox="0 0 1000 840" data-exportable="true" role="img" aria-label="Memory Engine Workflow Diagram">
             <defs>
-              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#22d3ee"/></marker>
-              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#34d399"/></marker>
-              <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.6"/></pattern>
+              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#8be9fd"/></marker>
+              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#50fa7b"/></marker>
+              <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1c2b22" stroke-width="0.6"/></pattern>
             </defs>
             <rect width="1000" height="840" fill="url(#grid)"/>
 
             <!-- Flow Arrows -->
-            <line x1="500" y1="74" x2="500" y2="98" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="168" x2="500" y2="192" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="262" x2="500" y2="286" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="354" x2="500" y2="378" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="74" x2="500" y2="98" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="168" x2="500" y2="192" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="262" x2="500" y2="286" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="354" x2="500" y2="378" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
             <!-- Split to Container & Sliding Scan -->
-            <line x1="280" y1="510" x2="280" y2="532" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="4,3"/>
-            <line x1="720" y1="510" x2="720" y2="532" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="4,3"/>
-            <line x1="280" y1="532" x2="720" y2="532" stroke="#475569" stroke-width="1"/>
-            <line x1="500" y1="532" x2="500" y2="554" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="636" x2="500" y2="660" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="500" y1="726" x2="500" y2="750" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="280" y1="510" x2="280" y2="532" stroke="#8be9fd" stroke-width="1.2" stroke-dasharray="4,3"/>
+            <line x1="720" y1="510" x2="720" y2="532" stroke="#ffb86c" stroke-width="1.2" stroke-dasharray="4,3"/>
+            <line x1="280" y1="532" x2="720" y2="532" stroke="#41544a" stroke-width="1"/>
+            <line x1="500" y1="532" x2="500" y2="554" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="636" x2="500" y2="660" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="500" y1="726" x2="500" y2="750" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
 
             <!-- Step 1: Launch + Smart Wait -->
-            <rect x="220" y="20" width="560" height="52" rx="8" fill="#0f172a" stroke="#94a3b8" stroke-width="1.4"/>
+            <rect x="220" y="20" width="560" height="52" rx="4" fill="#0e1216" stroke="#a9b4be" stroke-width="1.4"/>
             <text x="500" y="38" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">1. Launch App &amp; Smart Wait</text>
-            <text x="500" y="57" fill="#94a3b8" font-size="8.8" text-anchor="middle">am start → thread stabilization + logcat cues (replaces fixed sleep)</text>
+            <text x="500" y="57" fill="#a9b4be" font-size="8.8" text-anchor="middle">am start → thread stabilization + logcat cues (replaces fixed sleep)</text>
 
             <!-- Step 2: Multi-Process Enumeration -->
-            <rect x="170" y="102" width="660" height="64" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="170" y="102" width="660" height="64" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="500" y="124" fill="#ffffff" font-size="12" font-weight="700" text-anchor="middle">2. Multi-Process Child Enumeration + Maps Parse (Host Python)</text>
-            <text x="500" y="146" fill="#7dd3fc" font-size="8.8" text-anchor="middle">pgrep -P &lt;main_pid&gt; + numeric PID validation → cat /proc/$PID/maps across all related PIDs</text>
+            <text x="500" y="146" fill="#8be9fd" font-size="8.8" text-anchor="middle">pgrep -P &lt;main_pid&gt; + numeric PID validation → cat /proc/$PID/maps across all related PIDs</text>
 
             <!-- Step 3: Filter Regions -->
-            <rect x="170" y="196" width="660" height="64" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.2"/>
+            <rect x="170" y="196" width="660" height="64" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.2"/>
             <text x="500" y="216" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">3. Region Filtering</text>
-            <rect x="200" y="232" width="76" height="18" rx="9" fill="#083344" stroke="#22d3ee"/><text x="238" y="241" fill="#7dd3fc" font-size="8" text-anchor="middle">.vdex / .odex</text>
-            <rect x="286" y="232" width="66" height="18" rx="9" fill="#083344" stroke="#22d3ee"/><text x="319" y="241" fill="#7dd3fc" font-size="8" text-anchor="middle">.oat / .apk</text>
-            <rect x="362" y="232" width="124" height="18" rx="9" fill="#083344" stroke="#22d3ee"/><text x="424" y="241" fill="#7dd3fc" font-size="8" text-anchor="middle">[anon:dalvik-*] / rw-p</text>
-            <rect x="500" y="232" width="196" height="18" rx="9" fill="#4c0519" stroke="#fb7185"/><text x="598" y="241" fill="#fda4af" font-size="8" text-anchor="middle">skip /system /apex /vendor</text>
+            <rect x="200" y="232" width="76" height="18" rx="4" fill="#111b22" stroke="#8be9fd"/><text x="238" y="241" fill="#8be9fd" font-size="8" text-anchor="middle">.vdex / .odex</text>
+            <rect x="286" y="232" width="66" height="18" rx="4" fill="#111b22" stroke="#8be9fd"/><text x="319" y="241" fill="#8be9fd" font-size="8" text-anchor="middle">.oat / .apk</text>
+            <rect x="362" y="232" width="124" height="18" rx="4" fill="#111b22" stroke="#8be9fd"/><text x="424" y="241" fill="#8be9fd" font-size="8" text-anchor="middle">[anon:dalvik-*] / rw-p</text>
+            <rect x="500" y="232" width="196" height="18" rx="4" fill="#2c121b" stroke="#ff5577"/><text x="598" y="241" fill="#ff5577" font-size="8" text-anchor="middle">skip /system /apex /vendor</text>
 
             <!-- Step 4: Batch Probe -->
-            <rect x="170" y="290" width="660" height="62" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.2"/>
+            <rect x="170" y="290" width="660" height="62" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.2"/>
             <text x="500" y="311" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">4. Single-Round Batch Header Probe (256B / region)</text>
-            <text x="500" y="333" fill="#94a3b8" font-size="8.8" text-anchor="middle">Batched device shell reads first 256 bytes of each candidate region → base64 stream to host</text>
+            <text x="500" y="333" fill="#a9b4be" font-size="8.8" text-anchor="middle">Batched device shell reads first 256 bytes of each candidate region → base64 stream to host</text>
 
             <!-- Step 5A & 5B: Dual Detection Paths -->
-            <rect x="60" y="382" width="420" height="126" rx="10" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="60" y="382" width="420" height="126" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="270" y="405" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">5A. Container-Aware Extraction</text>
-            <text x="270" y="428" fill="#6ee7b7" font-size="8.8" text-anchor="middle">VDEX (Android 8+) · OAT ELF (Android 5–7) · CDEX</text>
-            <text x="270" y="450" fill="#94a3b8" font-size="8.5" text-anchor="middle">Walk consecutive 4-byte aligned DEX payloads inside containers</text>
-            <text x="270" y="472" fill="#94a3b8" font-size="8.5" text-anchor="middle">Validate file_size &gt; 112 · header_size == 0x70 · endian_tag</text>
-            <text x="270" y="494" fill="#a7f3d0" font-size="8" text-anchor="middle">Python 64-bit parsing avoids 32-bit device shell overflow</text>
+            <text x="270" y="428" fill="#50fa7b" font-size="8.8" text-anchor="middle">VDEX (Android 8+) · OAT ELF (Android 5–7) · CDEX</text>
+            <text x="270" y="450" fill="#a9b4be" font-size="8.5" text-anchor="middle">Walk consecutive 4-byte aligned DEX payloads inside containers</text>
+            <text x="270" y="472" fill="#a9b4be" font-size="8.5" text-anchor="middle">Validate file_size &gt; 112 · header_size == 0x70 · endian_tag</text>
+            <text x="270" y="494" fill="#50fa7b" font-size="8" text-anchor="middle">Python 64-bit parsing avoids 32-bit device shell overflow</text>
 
-            <rect x="520" y="382" width="420" height="126" rx="10" fill="#1e1609" stroke="#fbbf24" stroke-width="1.5"/>
+            <rect x="520" y="382" width="420" height="126" rx="4" fill="#19150e" stroke="#ffb86c" stroke-width="1.5"/>
             <text x="730" y="405" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">5B. Sliding Window DEX-in-DEX Scan</text>
-            <text x="730" y="428" fill="#fde68a" font-size="8.8" text-anchor="middle">Anonymous rw-p regions · First 64 KB sliding scan</text>
-            <text x="730" y="450" fill="#94a3b8" font-size="8.5" text-anchor="middle">Detects decrypted DEX hidden at non-zero page offsets</text>
-            <text x="730" y="472" fill="#94a3b8" font-size="8.5" text-anchor="middle">Cross-checks header_size, endian_tag &amp; section bounds</text>
-            <text x="730" y="494" fill="#fde68a" font-size="8" text-anchor="middle">Defeats custom packer wrappers &amp; heap-loaded DEX</text>
+            <text x="730" y="428" fill="#ffb86c" font-size="8.8" text-anchor="middle">Anonymous rw-p regions · First 64 KB sliding scan</text>
+            <text x="730" y="450" fill="#a9b4be" font-size="8.5" text-anchor="middle">Detects decrypted DEX hidden at non-zero page offsets</text>
+            <text x="730" y="472" fill="#a9b4be" font-size="8.5" text-anchor="middle">Cross-checks header_size, endian_tag &amp; section bounds</text>
+            <text x="730" y="494" fill="#ffb86c" font-size="8" text-anchor="middle">Defeats custom packer wrappers &amp; heap-loaded DEX</text>
 
             <!-- Step 6: Block-Aligned Dump + Cross-PID Dedup -->
-            <rect x="170" y="558" width="660" height="76" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="170" y="558" width="660" height="76" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="500" y="580" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">6. Block-Aligned Read + Streaming Cross-PID Dedup</text>
-            <text x="500" y="601" fill="#94a3b8" font-size="8.8" text-anchor="middle">dd if=/proc/$PID/mem bs=4096 skip=$BLK count=$N → host truncates to exact DEX file_size</text>
-            <text x="500" y="620" fill="#7dd3fc" font-size="8.5" text-anchor="middle">Dedup by file_size + first-32B quick key + streaming SHA-256 across parent &amp; child PIDs</text>
+            <text x="500" y="601" fill="#a9b4be" font-size="8.8" text-anchor="middle">dd if=/proc/$PID/mem bs=4096 skip=$BLK count=$N → host truncates to exact DEX file_size</text>
+            <text x="500" y="620" fill="#8be9fd" font-size="8.5" text-anchor="middle">Dedup by file_size + first-32B quick key + streaming SHA-256 across parent &amp; child PIDs</text>
 
             <!-- Step 7: 10-Step Repair -->
-            <rect x="220" y="664" width="560" height="60" rx="8" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="220" y="664" width="560" height="60" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="500" y="685" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">7. 10-Step DEX Repair Pipeline + Integrity Verifier</text>
-            <text x="500" y="706" fill="#a7f3d0" font-size="8.5" text-anchor="middle">CDEX → Magic → Size → Sections → Truncation → Map → Align → Debug → NOP → SHA1/Adler32</text>
+            <text x="500" y="706" fill="#50fa7b" font-size="8.5" text-anchor="middle">CDEX → Magic → Size → Sections → Truncation → Map → Align → Debug → NOP → SHA1/Adler32</text>
 
             <!-- Step 8: Report -->
-            <rect x="250" y="754" width="500" height="58" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="250" y="754" width="500" height="58" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="500" y="775" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">8. Quality &amp; Audit Output</text>
-            <text x="500" y="796" fill="#7dd3fc" font-size="8.8" text-anchor="middle">NetEase Cloud Music: 18 DEX · 150MB · 19.6s · 96.2%  |  Kugou: 31/31 PASS</text>
+            <text x="500" y="796" fill="#8be9fd" font-size="8.8" text-anchor="middle">NetEase Cloud Music: 18 DEX · 150MB · 19.6s · 96.2%  |  Kugou: 31/31 PASS</text>
           </svg>
         </div>
       </div>

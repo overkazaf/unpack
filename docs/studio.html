@@ -8,7 +8,19 @@
   <meta property="og:title" content="UNPACK Studio — Commercial Android RE Workbench">
   <meta property="og:description" content="Zero-CDN 7-view Web Studio with 3-pane DEX disassembler, Repair Diff Lab, Multi-Provider AI, SQLite Workspaces, and Security Hardening.">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a78bfa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2350fa7b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pref-theme') || localStorage.getItem('unpack-docs-theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        var p = new URLSearchParams(window.location.search).get('lang');
+        var l = p || localStorage.getItem('pref-lang') || localStorage.getItem('unpack-docs-lang');
+        if (!l) l = ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+        document.documentElement.setAttribute('data-lang', l === 'zh' ? 'zh' : 'en');
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>

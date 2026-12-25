@@ -8,7 +8,19 @@
   <meta property="og:title" content="UNPACK System Architecture">
   <meta property="og:description" content="End-to-end commercial architecture for Android unpacking, DEX repair, VMP/XRef analysis, Studio workbench, AI engine, and SARIF reporting.">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2322d3ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2350fa7b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pref-theme') || localStorage.getItem('unpack-docs-theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        var p = new URLSearchParams(window.location.search).get('lang');
+        var l = p || localStorage.getItem('pref-lang') || localStorage.getItem('unpack-docs-lang');
+        if (!l) l = ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+        document.documentElement.setAttribute('data-lang', l === 'zh' ? 'zh' : 'en');
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -87,192 +99,192 @@
         <div class="diagram-scroll">
           <svg viewBox="0 0 1040 1240" data-exportable="true" role="img" aria-label="UNPACK System Architecture Diagram">
             <defs>
-              <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker>
-              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#22d3ee"/></marker>
-              <marker id="ah-v" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa"/></marker>
-              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#34d399"/></marker>
-              <marker id="ah-r" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#fb7185"/></marker>
-              <marker id="ah-a" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24"/></marker>
+              <marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#5d6b76"/></marker>
+              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#8be9fd"/></marker>
+              <marker id="ah-v" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#50fa7b"/></marker>
+              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#50fa7b"/></marker>
+              <marker id="ah-r" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#ff5577"/></marker>
+              <marker id="ah-a" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#ffb86c"/></marker>
               <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.6"/>
+                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1c2b22" stroke-width="0.6"/>
               </pattern>
             </defs>
 
             <rect width="1040" height="1240" fill="url(#grid)"/>
 
             <!-- Connections -->
-            <line x1="200" y1="112" x2="200" y2="146" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="520" y1="112" x2="520" y2="146" stroke="#a78bfa" stroke-width="1.5" class="flow-line" marker-end="url(#ah-v)"/>
-            <line x1="840" y1="112" x2="840" y2="146" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="520" y1="264" x2="520" y2="294" stroke="#a78bfa" stroke-width="1.6" class="flow-line" marker-end="url(#ah-v)"/>
+            <line x1="200" y1="112" x2="200" y2="146" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="520" y1="112" x2="520" y2="146" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-v)"/>
+            <line x1="840" y1="112" x2="840" y2="146" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="520" y1="264" x2="520" y2="294" stroke="#50fa7b" stroke-width="1.6" class="flow-line" marker-end="url(#ah-v)"/>
 
-            <line x1="520" y1="376" x2="520" y2="394" stroke="#a78bfa" stroke-width="1.5"/>
-            <line x1="180" y1="394" x2="860" y2="394" stroke="#a78bfa" stroke-width="1.5"/>
-            <line x1="180" y1="394" x2="180" y2="420" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="520" y1="394" x2="520" y2="420" stroke="#fbbf24" stroke-width="1.5" class="flow-line" marker-end="url(#ah-a)"/>
-            <line x1="860" y1="394" x2="860" y2="420" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="520" y1="376" x2="520" y2="394" stroke="#50fa7b" stroke-width="1.5"/>
+            <line x1="180" y1="394" x2="860" y2="394" stroke="#50fa7b" stroke-width="1.5"/>
+            <line x1="180" y1="394" x2="180" y2="420" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="520" y1="394" x2="520" y2="420" stroke="#ffb86c" stroke-width="1.5" class="flow-line" marker-end="url(#ah-a)"/>
+            <line x1="860" y1="394" x2="860" y2="420" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
 
-            <line x1="180" y1="646" x2="180" y2="670" stroke="#22d3ee" stroke-width="1" stroke-dasharray="4,3"/>
-            <line x1="520" y1="646" x2="520" y2="670" stroke="#fbbf24" stroke-width="1" stroke-dasharray="4,3"/>
-            <line x1="860" y1="646" x2="860" y2="670" stroke="#34d399" stroke-width="1" stroke-dasharray="4,3"/>
-            <line x1="180" y1="670" x2="860" y2="670" stroke="#475569" stroke-width="1"/>
-            <line x1="520" y1="670" x2="520" y2="686" stroke="#fb7185" stroke-width="1.5" class="flow-line" marker-end="url(#ah-r)"/>
+            <line x1="180" y1="646" x2="180" y2="670" stroke="#8be9fd" stroke-width="1" stroke-dasharray="4,3"/>
+            <line x1="520" y1="646" x2="520" y2="670" stroke="#ffb86c" stroke-width="1" stroke-dasharray="4,3"/>
+            <line x1="860" y1="646" x2="860" y2="670" stroke="#50fa7b" stroke-width="1" stroke-dasharray="4,3"/>
+            <line x1="180" y1="670" x2="860" y2="670" stroke="#41544a" stroke-width="1"/>
+            <line x1="520" y1="670" x2="520" y2="686" stroke="#ff5577" stroke-width="1.5" class="flow-line" marker-end="url(#ah-r)"/>
 
-            <line x1="520" y1="758" x2="520" y2="786" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="520" y1="888" x2="520" y2="916" stroke="#fb7185" stroke-width="1.5" class="flow-line" marker-end="url(#ah-r)"/>
-            <line x1="520" y1="1014" x2="520" y2="1044" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="520" y1="758" x2="520" y2="786" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="520" y1="888" x2="520" y2="916" stroke="#ff5577" stroke-width="1.5" class="flow-line" marker-end="url(#ah-r)"/>
+            <line x1="520" y1="1014" x2="520" y2="1044" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
 
             <!-- Layer 0: Product Surfaces -->
-            <rect x="24" y="24" width="352" height="86" rx="10" fill="#0f172a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="24" y="24" width="352" height="86" rx="4" fill="#0e1216" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="44" y="46" fill="#ffffff" font-size="12" font-weight="700">Modular CLI (src/unpack/cli/)</text>
-            <rect x="284" y="37" width="76" height="18" rx="9" fill="#083344" stroke="#22d3ee" stroke-width="0.8"/>
-            <text x="322" y="46" fill="#67e8f9" font-size="8" text-anchor="middle" font-weight="700">18 + 10 CMD</text>
-            <text x="44" y="70" fill="#94a3b8" font-size="8.5">scan · inspect · dump · repair · verify · vmp · xref</text>
-            <text x="44" y="90" fill="#94a3b8" font-size="8.5">report · pipeline · guide · doctor · ai(4) · workspace(6)</text>
+            <rect x="284" y="37" width="76" height="18" rx="4" fill="#111b22" stroke="#8be9fd" stroke-width="0.8"/>
+            <text x="322" y="46" fill="#8be9fd" font-size="8" text-anchor="middle" font-weight="700">18 + 10 CMD</text>
+            <text x="44" y="70" fill="#a9b4be" font-size="8.5">scan · inspect · dump · repair · verify · vmp · xref</text>
+            <text x="44" y="90" fill="#a9b4be" font-size="8.5">report · pipeline · guide · doctor · ai(4) · workspace(6)</text>
 
-            <rect x="392" y="24" width="352" height="86" rx="10" fill="#0f172a" stroke="#a78bfa" stroke-width="1.5"/>
+            <rect x="392" y="24" width="352" height="86" rx="4" fill="#0e1216" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="412" y="46" fill="#ffffff" font-size="12" font-weight="700">UNPACK Studio (src/unpack/studio/)</text>
-            <rect x="666" y="37" width="64" height="18" rx="9" fill="#2e1065" stroke="#a78bfa" stroke-width="0.8"/>
-            <text x="698" y="46" fill="#ddd6fe" font-size="8" text-anchor="middle" font-weight="700">7 VIEWS</text>
-            <text x="412" y="70" fill="#94a3b8" font-size="8.5">Flask Blueprints · API v1 · SSE Jobs · Security Headers</text>
-            <text x="412" y="90" fill="#94a3b8" font-size="8.5">3-Pane DEX Disasm · Repair Diff · zh/en · Dark/Light</text>
+            <rect x="666" y="37" width="64" height="18" rx="4" fill="#13221c" stroke="#50fa7b" stroke-width="0.8"/>
+            <text x="698" y="46" fill="#c5ced6" font-size="8" text-anchor="middle" font-weight="700">7 VIEWS</text>
+            <text x="412" y="70" fill="#a9b4be" font-size="8.5">Flask Blueprints · API v1 · SSE Jobs · Security Headers</text>
+            <text x="412" y="90" fill="#a9b4be" font-size="8.5">3-Pane DEX Disasm · Repair Diff · zh/en · Dark/Light</text>
 
-            <rect x="760" y="24" width="256" height="86" rx="10" fill="#0f172a" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="760" y="24" width="256" height="86" rx="4" fill="#0e1216" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="778" y="46" fill="#ffffff" font-size="12" font-weight="700">Shared Contracts</text>
-            <text x="778" y="70" fill="#94a3b8" font-size="8.5">logging_config · utils/fs.py</text>
-            <text x="778" y="90" fill="#94a3b8" font-size="8.5">i18n (zh/en) · core/pipeline.py</text>
+            <text x="778" y="70" fill="#a9b4be" font-size="8.5">logging_config · utils/fs.py</text>
+            <text x="778" y="90" fill="#a9b4be" font-size="8.5">i18n (zh/en) · core/pipeline.py</text>
 
             <!-- Layer 1: Core Intelligence -->
-            <rect x="24" y="150" width="992" height="112" rx="10" fill="#0b172a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="24" y="150" width="992" height="112" rx="4" fill="#0e1216" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="46" y="174" fill="#ffffff" font-size="12.5" font-weight="700">Core Intelligence Layer</text>
-            <text x="260" y="174" fill="#94a3b8" font-size="9">Zero-device static analysis · 24 packers · ELF/DEX inspection · Multi-provider AI</text>
+            <text x="260" y="174" fill="#a9b4be" font-size="9">Zero-device static analysis · 24 packers · ELF/DEX inspection · Multi-provider AI</text>
 
-            <rect x="44" y="194" width="224" height="52" rx="7" fill="#082f49" stroke="#22d3ee" stroke-width="0.9"/>
-            <text x="58" y="212" fill="#e0f2fe" font-size="9.5" font-weight="700">Scanner + Signatures</text>
-            <text x="58" y="232" fill="#7dd3fc" font-size="8">24 vendors × 6 weighted dims</text>
+            <rect x="44" y="194" width="224" height="52" rx="7" fill="#111a20" stroke="#8be9fd" stroke-width="0.9"/>
+            <text x="58" y="212" fill="#c5ced6" font-size="9.5" font-weight="700">Scanner + Signatures</text>
+            <text x="58" y="232" fill="#8be9fd" font-size="8">24 vendors × 6 weighted dims</text>
 
-            <rect x="284" y="194" width="224" height="52" rx="7" fill="#082f49" stroke="#22d3ee" stroke-width="0.9"/>
-            <text x="298" y="212" fill="#e0f2fe" font-size="9.5" font-weight="700">ApkInspector + Native ELF</text>
-            <text x="298" y="232" fill="#7dd3fc" font-size="8">Manifest · Signing · SO risk · IOC</text>
+            <rect x="284" y="194" width="224" height="52" rx="7" fill="#111a20" stroke="#8be9fd" stroke-width="0.9"/>
+            <text x="298" y="212" fill="#c5ced6" font-size="9.5" font-weight="700">ApkInspector + Native ELF</text>
+            <text x="298" y="232" fill="#8be9fd" font-size="8">Manifest · Signing · SO risk · IOC</text>
 
-            <rect x="524" y="194" width="224" height="52" rx="7" fill="#2e1065" stroke="#a78bfa" stroke-width="0.9"/>
-            <text x="538" y="212" fill="#f5f3ff" font-size="9.5" font-weight="700">AI Analyzer (7 Providers)</text>
-            <text x="538" y="232" fill="#c4b5fd" font-size="8">OpenAI · Claude · Gemini · Ollama</text>
+            <rect x="524" y="194" width="224" height="52" rx="7" fill="#13221c" stroke="#50fa7b" stroke-width="0.9"/>
+            <text x="538" y="212" fill="#e6edf3" font-size="9.5" font-weight="700">AI Analyzer (7 Providers)</text>
+            <text x="538" y="232" fill="#8be9fd" font-size="8">OpenAI · Claude · Gemini · Ollama</text>
 
-            <rect x="764" y="194" width="232" height="52" rx="7" fill="#064e3b" stroke="#34d399" stroke-width="0.9"/>
-            <text x="778" y="212" fill="#ecfdf5" font-size="9.5" font-weight="700">Doctor + Guided Planner</text>
-            <text x="778" y="232" fill="#6ee7b7" font-size="8">Preflight · Offline/Device routes</text>
+            <rect x="764" y="194" width="232" height="52" rx="7" fill="#0f2418" stroke="#50fa7b" stroke-width="0.9"/>
+            <text x="778" y="212" fill="#e6edf3" font-size="9.5" font-weight="700">Doctor + Guided Planner</text>
+            <text x="778" y="232" fill="#50fa7b" font-size="8">Preflight · Offline/Device routes</text>
 
             <!-- Layer 2: Dispatcher -->
-            <rect x="90" y="298" width="860" height="78" rx="10" fill="#171033" stroke="#a78bfa" stroke-width="1.5"/>
+            <rect x="90" y="298" width="860" height="78" rx="4" fill="#0f161c" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="116" y="324" fill="#ffffff" font-size="12.5" font-weight="700">Strategy Dispatcher (core/dispatcher.py)</text>
-            <text x="116" y="350" fill="#c4b5fd" font-size="9">Protection level + Runtime /proc fingerprint + Priority fallback + Skip reasons</text>
+            <text x="116" y="350" fill="#8be9fd" font-size="9">Protection level + Runtime /proc fingerprint + Priority fallback + Skip reasons</text>
 
-            <rect x="556" y="314" width="76" height="24" rx="5" fill="#083344" stroke="#22d3ee" stroke-width="1"/>
-            <text x="594" y="326" fill="#22d3ee" font-size="9" text-anchor="middle" font-weight="700">Memory</text>
-            <text x="644" y="326" fill="#64748b" font-size="12" text-anchor="middle">&gt;</text>
+            <rect x="556" y="314" width="76" height="24" rx="5" fill="#111b22" stroke="#8be9fd" stroke-width="1"/>
+            <text x="594" y="326" fill="#8be9fd" font-size="9" text-anchor="middle" font-weight="700">Memory</text>
+            <text x="644" y="326" fill="#5d6b76" font-size="12" text-anchor="middle">&gt;</text>
 
-            <rect x="656" y="314" width="66" height="24" rx="5" fill="#451a03" stroke="#fbbf24" stroke-width="1"/>
-            <text x="689" y="326" fill="#fbbf24" font-size="9" text-anchor="middle" font-weight="700">Frida</text>
-            <text x="734" y="326" fill="#64748b" font-size="12" text-anchor="middle">&gt;</text>
+            <rect x="656" y="314" width="66" height="24" rx="5" fill="#261c0f" stroke="#ffb86c" stroke-width="1"/>
+            <text x="689" y="326" fill="#ffb86c" font-size="9" text-anchor="middle" font-weight="700">Frida</text>
+            <text x="734" y="326" fill="#5d6b76" font-size="12" text-anchor="middle">&gt;</text>
 
-            <rect x="746" y="314" width="66" height="24" rx="5" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
-            <text x="779" y="326" fill="#34d399" font-size="9" text-anchor="middle" font-weight="700">eBPF</text>
+            <rect x="746" y="314" width="66" height="24" rx="5" fill="#0f2418" stroke="#50fa7b" stroke-width="1"/>
+            <text x="779" y="326" fill="#50fa7b" font-size="9" text-anchor="middle" font-weight="700">eBPF</text>
 
-            <rect x="824" y="314" width="108" height="24" rx="5" fill="#4c0519" stroke="#fb7185" stroke-width="0.9"/>
-            <text x="878" y="326" fill="#fda4af" font-size="8" text-anchor="middle" font-weight="700">DumpOptions</text>
+            <rect x="824" y="314" width="108" height="24" rx="5" fill="#2c121b" stroke="#ff5577" stroke-width="0.9"/>
+            <text x="878" y="326" fill="#ff5577" font-size="8" text-anchor="middle" font-weight="700">DumpOptions</text>
 
             <!-- Layer 3: Three Engines -->
-            <rect x="24" y="424" width="312" height="222" rx="10" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="24" y="424" width="312" height="222" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="44" y="448" fill="#ffffff" font-size="12" font-weight="700">Memory Engine</text>
-            <rect x="234" y="439" width="84" height="18" rx="9" fill="#064e3b" stroke="#34d399" stroke-width="0.8"/>
-            <text x="276" y="448" fill="#6ee7b7" font-size="8" text-anchor="middle" font-weight="700">RECOMMENDED</text>
-            <text x="44" y="472" fill="#94a3b8" font-size="8.5">Zero injection · Anti-Frida immune</text>
-            <rect x="40" y="490" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="50" y="502" fill="#22d3ee" font-size="8.5" font-weight="600">Multi-PID child enum</text><text x="218" y="502" fill="#64748b" font-size="8">pgrep -P</text>
-            <rect x="40" y="520" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="50" y="532" fill="#22d3ee" font-size="8.5" font-weight="600">VDEX / OAT / CDEX</text><text x="206" y="532" fill="#64748b" font-size="8">Android 5+</text>
-            <rect x="40" y="550" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="50" y="562" fill="#22d3ee" font-size="8.5" font-weight="600">Sliding DEX-in-DEX</text><text x="208" y="562" fill="#64748b" font-size="8">anon rw-p</text>
-            <rect x="40" y="580" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="50" y="592" fill="#22d3ee" font-size="8.5" font-weight="600">Smart wait + dd 4KB</text><text x="206" y="592" fill="#64748b" font-size="8">host parse</text>
-            <text x="44" y="626" fill="#64748b" font-size="8">Root /proc/pid/mem · 31/31 PASS</text>
+            <rect x="234" y="439" width="84" height="18" rx="4" fill="#0f2418" stroke="#50fa7b" stroke-width="0.8"/>
+            <text x="276" y="448" fill="#50fa7b" font-size="8" text-anchor="middle" font-weight="700">RECOMMENDED</text>
+            <text x="44" y="472" fill="#a9b4be" font-size="8.5">Zero injection · Anti-Frida immune</text>
+            <rect x="40" y="490" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="50" y="502" fill="#8be9fd" font-size="8.5" font-weight="600">Multi-PID child enum</text><text x="218" y="502" fill="#5d6b76" font-size="8">pgrep -P</text>
+            <rect x="40" y="520" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="50" y="532" fill="#8be9fd" font-size="8.5" font-weight="600">VDEX / OAT / CDEX</text><text x="206" y="532" fill="#5d6b76" font-size="8">Android 5+</text>
+            <rect x="40" y="550" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="50" y="562" fill="#8be9fd" font-size="8.5" font-weight="600">Sliding DEX-in-DEX</text><text x="208" y="562" fill="#5d6b76" font-size="8">anon rw-p</text>
+            <rect x="40" y="580" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="50" y="592" fill="#8be9fd" font-size="8.5" font-weight="600">Smart wait + dd 4KB</text><text x="206" y="592" fill="#5d6b76" font-size="8">host parse</text>
+            <text x="44" y="626" fill="#5d6b76" font-size="8">Root /proc/pid/mem · 31/31 PASS</text>
 
-            <rect x="364" y="424" width="312" height="222" rx="10" fill="#1e1609" stroke="#fbbf24" stroke-width="1.5"/>
+            <rect x="364" y="424" width="312" height="222" rx="4" fill="#19150e" stroke="#ffb86c" stroke-width="1.5"/>
             <text x="384" y="448" fill="#ffffff" font-size="12" font-weight="700">Frida Engine</text>
-            <rect x="564" y="439" width="96" height="18" rx="9" fill="#451a03" stroke="#fbbf24" stroke-width="0.8"/>
-            <text x="612" y="448" fill="#fde68a" font-size="8" text-anchor="middle" font-weight="700">5 STRATEGIES</text>
-            <text x="384" y="472" fill="#94a3b8" font-size="8.5">DBI hooks · Jailed-USB check · 7 anti-detect</text>
-            <rect x="380" y="488" width="280" height="19" rx="4" fill="#070d1b" stroke="#1e293b"/><text x="390" y="497.5" fill="#fbbf24" font-size="8" font-weight="700">S1</text><text x="410" y="497.5" fill="#e2e8f0" font-size="8">Memory scan + strict header check</text>
-            <rect x="380" y="511" width="280" height="19" rx="4" fill="#070d1b" stroke="#1e293b"/><text x="390" y="520.5" fill="#fbbf24" font-size="8" font-weight="700">S2</text><text x="410" y="520.5" fill="#e2e8f0" font-size="8">ART DexFile::OpenCommon / OpenMemory</text>
-            <rect x="380" y="534" width="280" height="19" rx="4" fill="#070d1b" stroke="#1e293b"/><text x="390" y="543.5" fill="#fbbf24" font-size="8" font-weight="700">S3</text><text x="410" y="543.5" fill="#e2e8f0" font-size="8">ClassLoader mCookie traversal</text>
-            <rect x="380" y="557" width="280" height="19" rx="4" fill="#070d1b" stroke="#1e293b"/><text x="390" y="566.5" fill="#fbbf24" font-size="8" font-weight="700">S4</text><text x="410" y="566.5" fill="#e2e8f0" font-size="8">SO dump via dlopen / android_dlopen_ext</text>
-            <rect x="380" y="580" width="280" height="19" rx="4" fill="#070d1b" stroke="#fbbf24" stroke-width="0.7"/><text x="390" y="589.5" fill="#fbbf24" font-size="8" font-weight="700">S5</text><text x="410" y="589.5" fill="#fde68a" font-size="8">ClassLinker::DefineClass (FART-style)</text>
-            <rect x="380" y="605" width="280" height="24" rx="4" fill="#3a0a1b" stroke="#fb7185" stroke-width="0.8" stroke-dasharray="3,3"/>
-            <text x="520" y="617" fill="#fda4af" font-size="7.5" text-anchor="middle">7 ANTI-DETECT: maps·sig·thr·port·TracerPid·cls·time</text>
+            <rect x="564" y="439" width="96" height="18" rx="4" fill="#261c0f" stroke="#ffb86c" stroke-width="0.8"/>
+            <text x="612" y="448" fill="#ffb86c" font-size="8" text-anchor="middle" font-weight="700">5 STRATEGIES</text>
+            <text x="384" y="472" fill="#a9b4be" font-size="8.5">DBI hooks · Jailed-USB check · 7 anti-detect</text>
+            <rect x="380" y="488" width="280" height="19" rx="4" fill="#0a0d10" stroke="#1c2b22"/><text x="390" y="497.5" fill="#ffb86c" font-size="8" font-weight="700">S1</text><text x="410" y="497.5" fill="#e6edf3" font-size="8">Memory scan + strict header check</text>
+            <rect x="380" y="511" width="280" height="19" rx="4" fill="#0a0d10" stroke="#1c2b22"/><text x="390" y="520.5" fill="#ffb86c" font-size="8" font-weight="700">S2</text><text x="410" y="520.5" fill="#e6edf3" font-size="8">ART DexFile::OpenCommon / OpenMemory</text>
+            <rect x="380" y="534" width="280" height="19" rx="4" fill="#0a0d10" stroke="#1c2b22"/><text x="390" y="543.5" fill="#ffb86c" font-size="8" font-weight="700">S3</text><text x="410" y="543.5" fill="#e6edf3" font-size="8">ClassLoader mCookie traversal</text>
+            <rect x="380" y="557" width="280" height="19" rx="4" fill="#0a0d10" stroke="#1c2b22"/><text x="390" y="566.5" fill="#ffb86c" font-size="8" font-weight="700">S4</text><text x="410" y="566.5" fill="#e6edf3" font-size="8">SO dump via dlopen / android_dlopen_ext</text>
+            <rect x="380" y="580" width="280" height="19" rx="4" fill="#0a0d10" stroke="#ffb86c" stroke-width="0.7"/><text x="390" y="589.5" fill="#ffb86c" font-size="8" font-weight="700">S5</text><text x="410" y="589.5" fill="#ffb86c" font-size="8">ClassLinker::DefineClass (FART-style)</text>
+            <rect x="380" y="605" width="280" height="24" rx="4" fill="#261219" stroke="#ff5577" stroke-width="0.8" stroke-dasharray="3,3"/>
+            <text x="520" y="617" fill="#ff5577" font-size="7.5" text-anchor="middle">7 ANTI-DETECT: maps·sig·thr·port·TracerPid·cls·time</text>
 
-            <rect x="704" y="424" width="312" height="222" rx="10" fill="#071e19" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="704" y="424" width="312" height="222" rx="4" fill="#0e1a14" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="724" y="448" fill="#ffffff" font-size="12" font-weight="700">eBPF Engine</text>
-            <rect x="908" y="439" width="90" height="18" rx="9" fill="#064e3b" stroke="#34d399" stroke-width="0.8"/>
-            <text x="953" y="448" fill="#6ee7b7" font-size="8" text-anchor="middle" font-weight="700">KERNEL-LEVEL</text>
-            <text x="724" y="472" fill="#94a3b8" font-size="8.5">APEX libdexfile.so + libart.so uprobes</text>
-            <rect x="720" y="490" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="730" y="502" fill="#34d399" font-size="8.5" font-weight="600">APEX Library Discovery</text><text x="894" y="502" fill="#64748b" font-size="8">Android 10+</text>
-            <rect x="720" y="520" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="730" y="532" fill="#34d399" font-size="8.5" font-weight="600">readelf FUNC Filter</text><text x="894" y="532" fill="#64748b" font-size="8">skip UND/0x0</text>
-            <rect x="720" y="550" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="730" y="562" fill="#34d399" font-size="8.5" font-weight="600">bpftrace -l Verify</text><text x="886" y="562" fill="#64748b" font-size="8">safe offset</text>
-            <rect x="720" y="580" width="280" height="24" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="730" y="592" fill="#34d399" font-size="8.5" font-weight="600">/proc/pid/mem Helper</text><text x="894" y="592" fill="#64748b" font-size="8">zero inject</text>
-            <text x="724" y="626" fill="#64748b" font-size="8">Root + Kernel 5.4+ + bpftrace</text>
+            <rect x="908" y="439" width="90" height="18" rx="4" fill="#0f2418" stroke="#50fa7b" stroke-width="0.8"/>
+            <text x="953" y="448" fill="#50fa7b" font-size="8" text-anchor="middle" font-weight="700">KERNEL-LEVEL</text>
+            <text x="724" y="472" fill="#a9b4be" font-size="8.5">APEX libdexfile.so + libart.so uprobes</text>
+            <rect x="720" y="490" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="730" y="502" fill="#50fa7b" font-size="8.5" font-weight="600">APEX Library Discovery</text><text x="894" y="502" fill="#5d6b76" font-size="8">Android 10+</text>
+            <rect x="720" y="520" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="730" y="532" fill="#50fa7b" font-size="8.5" font-weight="600">readelf FUNC Filter</text><text x="894" y="532" fill="#5d6b76" font-size="8">skip UND/0x0</text>
+            <rect x="720" y="550" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="730" y="562" fill="#50fa7b" font-size="8.5" font-weight="600">bpftrace -l Verify</text><text x="886" y="562" fill="#5d6b76" font-size="8">safe offset</text>
+            <rect x="720" y="580" width="280" height="24" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="730" y="592" fill="#50fa7b" font-size="8.5" font-weight="600">/proc/pid/mem Helper</text><text x="894" y="592" fill="#5d6b76" font-size="8">zero inject</text>
+            <text x="724" y="626" fill="#5d6b76" font-size="8">Root + Kernel 5.4+ + bpftrace</text>
 
             <!-- Layer 4: Active Invocation -->
-            <rect x="64" y="690" width="912" height="66" rx="10" fill="#230b17" stroke="#fb7185" stroke-width="1.4" stroke-dasharray="6,3"/>
+            <rect x="64" y="690" width="912" height="66" rx="4" fill="#1a1014" stroke="#ff5577" stroke-width="1.4" stroke-dasharray="6,3"/>
             <text x="90" y="712" fill="#ffffff" font-size="11.5" font-weight="700">Active Invocation &amp; CodeItem Merge</text>
-            <rect x="372" y="704" width="92" height="17" rx="8.5" fill="#451a03" stroke="#fbbf24" stroke-width="0.8"/>
-            <text x="418" y="712.5" fill="#fde68a" font-size="7.5" text-anchor="middle" font-weight="700">--deep MODE</text>
-            <text x="90" y="736" fill="#fda4af" font-size="8.5">Frida Path: ClassLinker hook + method resolve + CodeItem harvest  |  Frida-Free Path: App Exerciser + Component Trigger + Rescan</text>
+            <rect x="372" y="704" width="92" height="17" rx="8.5" fill="#261c0f" stroke="#ffb86c" stroke-width="0.8"/>
+            <text x="418" y="712.5" fill="#ffb86c" font-size="7.5" text-anchor="middle" font-weight="700">--deep MODE</text>
+            <text x="90" y="736" fill="#ff5577" font-size="8.5">Frida Path: ClassLinker hook + method resolve + CodeItem harvest  |  Frida-Free Path: App Exerciser + Component Trigger + Rescan</text>
 
             <!-- Layer 5: 10-Step Repair -->
-            <rect x="64" y="790" width="912" height="96" rx="10" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="64" y="790" width="912" height="96" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="90" y="814" fill="#ffffff" font-size="12" font-weight="700">10-Step DEX Repair Pipeline + Integrity Verifier (repair/)</text>
-            <text x="580" y="814" fill="#6ee7b7" font-size="8.5">Streaming SHA-256 Dedup · Repair Diff · jadx/JEB Ready</text>
+            <text x="580" y="814" fill="#50fa7b" font-size="8.5">Streaming SHA-256 Dedup · Repair Diff · jadx/JEB Ready</text>
             <g font-size="7.5" text-anchor="middle">
-              <rect x="86" y="838" width="68" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="120" y="850" fill="#a7f3d0">1. CDEX</text>
-              <rect x="164" y="838" width="68" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="198" y="850" fill="#a7f3d0">2. Magic</text>
-              <rect x="242" y="838" width="76" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="280" y="850" fill="#a7f3d0">3. Size</text>
-              <rect x="328" y="838" width="84" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="370" y="850" fill="#a7f3d0">4. Sections</text>
-              <rect x="422" y="838" width="78" height="24" rx="12" fill="#451a03" stroke="#fbbf24"/><text x="461" y="850" fill="#fde68a">5. Trunc</text>
-              <rect x="510" y="838" width="68" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="544" y="850" fill="#a7f3d0">6. Map</text>
-              <rect x="588" y="838" width="76" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="626" y="850" fill="#a7f3d0">7. Align</text>
-              <rect x="674" y="838" width="78" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="713" y="850" fill="#a7f3d0">8. Debug</text>
-              <rect x="762" y="838" width="74" height="24" rx="12" fill="#451a03" stroke="#fbbf24"/><text x="799" y="850" fill="#fde68a">9. NOP</text>
-              <rect x="846" y="838" width="106" height="24" rx="12" fill="#064e3b" stroke="#34d399"/><text x="899" y="850" fill="#a7f3d0">10. SHA1+Adler</text>
+              <rect x="86" y="838" width="68" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="120" y="850" fill="#50fa7b">1. CDEX</text>
+              <rect x="164" y="838" width="68" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="198" y="850" fill="#50fa7b">2. Magic</text>
+              <rect x="242" y="838" width="76" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="280" y="850" fill="#50fa7b">3. Size</text>
+              <rect x="328" y="838" width="84" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="370" y="850" fill="#50fa7b">4. Sections</text>
+              <rect x="422" y="838" width="78" height="24" rx="4" fill="#261c0f" stroke="#ffb86c"/><text x="461" y="850" fill="#ffb86c">5. Trunc</text>
+              <rect x="510" y="838" width="68" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="544" y="850" fill="#50fa7b">6. Map</text>
+              <rect x="588" y="838" width="76" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="626" y="850" fill="#50fa7b">7. Align</text>
+              <rect x="674" y="838" width="78" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="713" y="850" fill="#50fa7b">8. Debug</text>
+              <rect x="762" y="838" width="74" height="24" rx="4" fill="#261c0f" stroke="#ffb86c"/><text x="799" y="850" fill="#ffb86c">9. NOP</text>
+              <rect x="846" y="838" width="106" height="24" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="899" y="850" fill="#50fa7b">10. SHA1+Adler</text>
             </g>
 
             <!-- Layer 6: Analysis -->
-            <rect x="64" y="920" width="912" height="92" rx="10" fill="#200d19" stroke="#fb7185" stroke-width="1.5"/>
+            <rect x="64" y="920" width="912" height="92" rx="4" fill="#1a1014" stroke="#ff5577" stroke-width="1.5"/>
             <text x="90" y="944" fill="#ffffff" font-size="12" font-weight="700">Post-Unpack Analysis &amp; Reconstruction (analysis/ · export/ · repack/)</text>
             <g font-size="8.2" text-anchor="middle">
-              <rect x="86" y="968" width="136" height="26" rx="8" fill="#083344" stroke="#22d3ee"/><text x="154" y="981" fill="#7dd3fc">DexInspector + Disasm</text>
-              <rect x="234" y="968" width="136" height="26" rx="8" fill="#083344" stroke="#22d3ee"/><text x="302" y="981" fill="#7dd3fc">XRef + IOC Index</text>
-              <rect x="382" y="968" width="136" height="26" rx="8" fill="#4c0519" stroke="#fb7185"/><text x="450" y="981" fill="#fda4af">VMP Classification</text>
-              <rect x="530" y="968" width="136" height="26" rx="8" fill="#064e3b" stroke="#34d399"/><text x="598" y="981" fill="#6ee7b7">APK Repack</text>
-              <rect x="678" y="968" width="136" height="26" rx="8" fill="#2e1065" stroke="#a78bfa"/><text x="746" y="981" fill="#c4b5fd">Multi-DEX Reassemble</text>
-              <rect x="826" y="968" width="126" height="26" rx="8" fill="#451a03" stroke="#fbbf24"/><text x="889" y="981" fill="#fde68a">FART Export</text>
+              <rect x="86" y="968" width="136" height="26" rx="4" fill="#111b22" stroke="#8be9fd"/><text x="154" y="981" fill="#8be9fd">DexInspector + Disasm</text>
+              <rect x="234" y="968" width="136" height="26" rx="4" fill="#111b22" stroke="#8be9fd"/><text x="302" y="981" fill="#8be9fd">XRef + IOC Index</text>
+              <rect x="382" y="968" width="136" height="26" rx="4" fill="#2c121b" stroke="#ff5577"/><text x="450" y="981" fill="#ff5577">VMP Classification</text>
+              <rect x="530" y="968" width="136" height="26" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="598" y="981" fill="#50fa7b">APK Repack</text>
+              <rect x="678" y="968" width="136" height="26" rx="4" fill="#13221c" stroke="#50fa7b"/><text x="746" y="981" fill="#8be9fd">Multi-DEX Reassemble</text>
+              <rect x="826" y="968" width="126" height="26" rx="4" fill="#261c0f" stroke="#ffb86c"/><text x="889" y="981" fill="#ffb86c">FART Export</text>
             </g>
 
             <!-- Layer 7: Reporting + Workspaces -->
-            <rect x="64" y="1048" width="446" height="86" rx="10" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="64" y="1048" width="446" height="86" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="86" y="1072" fill="#ffffff" font-size="11.5" font-weight="700">Multi-Format Audit Reports (core/reporting/)</text>
-            <text x="86" y="1096" fill="#7dd3fc" font-size="8.5">HTML5 Interactive · Markdown · JSON · SARIF 2.1.0</text>
-            <text x="86" y="1116" fill="#94a3b8" font-size="8">Deduplicated findings · Risk score · CI/CD Code Scanning ready</text>
+            <text x="86" y="1096" fill="#8be9fd" font-size="8.5">HTML5 Interactive · Markdown · JSON · SARIF 2.1.0</text>
+            <text x="86" y="1116" fill="#a9b4be" font-size="8">Deduplicated findings · Risk score · CI/CD Code Scanning ready</text>
 
-            <rect x="530" y="1048" width="446" height="86" rx="10" fill="#171033" stroke="#a78bfa" stroke-width="1.5"/>
+            <rect x="530" y="1048" width="446" height="86" rx="4" fill="#0f161c" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="552" y="1072" fill="#ffffff" font-size="11.5" font-weight="700">Persistent Workspaces (core/workspace_store.py)</text>
-            <text x="552" y="1096" fill="#c4b5fd" font-size="8.5">SQLite Projects · Samples · Pipeline Runs · AI Analyses</text>
-            <text x="552" y="1116" fill="#94a3b8" font-size="8">SHA-256 auto-relocate · Snapshot-only mode · JSON Bundle I/O</text>
+            <text x="552" y="1096" fill="#8be9fd" font-size="8.5">SQLite Projects · Samples · Pipeline Runs · AI Analyses</text>
+            <text x="552" y="1116" fill="#a9b4be" font-size="8">SHA-256 auto-relocate · Snapshot-only mode · JSON Bundle I/O</text>
 
             <!-- Legend -->
-            <rect x="24" y="1164" width="992" height="44" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+            <rect x="24" y="1164" width="992" height="44" rx="4" fill="#0e1216" stroke="#294033" stroke-width="1"/>
             <text x="44" y="1186" fill="#ffffff" font-size="8.5" font-weight="700">LEGEND</text>
-            <rect x="114" y="1181" width="12" height="10" rx="2" fill="#083344" stroke="#22d3ee"/><text x="132" y="1186" fill="#94a3b8" font-size="8">CLI / Scanner / Memory / Reporting</text>
-            <rect x="346" y="1181" width="12" height="10" rx="2" fill="#2e1065" stroke="#a78bfa"/><text x="364" y="1186" fill="#94a3b8" font-size="8">Studio / Dispatcher / AI / Workspaces</text>
-            <rect x="598" y="1181" width="12" height="10" rx="2" fill="#451a03" stroke="#fbbf24"/><text x="616" y="1186" fill="#94a3b8" font-size="8">Frida Engine</text>
-            <rect x="712" y="1181" width="12" height="10" rx="2" fill="#064e3b" stroke="#34d399"/><text x="730" y="1186" fill="#94a3b8" font-size="8">eBPF / 10-Step Repair</text>
-            <rect x="876" y="1181" width="12" height="10" rx="2" fill="#4c0519" stroke="#fb7185"/><text x="894" y="1186" fill="#94a3b8" font-size="8">Analysis / Deep</text>
+            <rect x="114" y="1181" width="12" height="10" rx="2" fill="#111b22" stroke="#8be9fd"/><text x="132" y="1186" fill="#a9b4be" font-size="8">CLI / Scanner / Memory / Reporting</text>
+            <rect x="346" y="1181" width="12" height="10" rx="2" fill="#13221c" stroke="#50fa7b"/><text x="364" y="1186" fill="#a9b4be" font-size="8">Studio / Dispatcher / AI / Workspaces</text>
+            <rect x="598" y="1181" width="12" height="10" rx="2" fill="#261c0f" stroke="#ffb86c"/><text x="616" y="1186" fill="#a9b4be" font-size="8">Frida Engine</text>
+            <rect x="712" y="1181" width="12" height="10" rx="2" fill="#0f2418" stroke="#50fa7b"/><text x="730" y="1186" fill="#a9b4be" font-size="8">eBPF / 10-Step Repair</text>
+            <rect x="876" y="1181" width="12" height="10" rx="2" fill="#2c121b" stroke="#ff5577"/><text x="894" y="1186" fill="#a9b4be" font-size="8">Analysis / Deep</text>
           </svg>
         </div>
       </div>

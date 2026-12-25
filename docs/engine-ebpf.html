@@ -8,7 +8,19 @@
   <meta property="og:title" content="UNPACK eBPF Engine — APEX-Aware Kernel Uprobes">
   <meta property="og:description" content="Kernel-space DEX capture via bpftrace uprobes on APEX libdexfile.so and libart.so with verified probeability.">
   <meta property="og:type" content="website">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2334d399' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2L3 7v10l9 5 9-5V7l-9-5z'/%3E%3Cpath d='M12 22V12'/%3E%3Cpath d='M3 7l9 5 9-5'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2350fa7b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' y1='19' x2='20' y2='19'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pref-theme') || localStorage.getItem('unpack-docs-theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+        var p = new URLSearchParams(window.location.search).get('lang');
+        var l = p || localStorage.getItem('pref-lang') || localStorage.getItem('unpack-docs-lang');
+        if (!l) l = ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+        document.documentElement.setAttribute('data-lang', l === 'zh' ? 'zh' : 'en');
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
@@ -83,73 +95,73 @@
         <div class="diagram-scroll">
           <svg viewBox="0 0 1000 840" data-exportable="true" role="img" aria-label="eBPF Engine APEX-Aware Workflow Diagram">
             <defs>
-              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#34d399"/></marker>
-              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#22d3ee"/></marker>
-              <marker id="ah-v" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#a78bfa"/></marker>
-              <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.6"/></pattern>
+              <marker id="ah-g" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#50fa7b"/></marker>
+              <marker id="ah-c" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#8be9fd"/></marker>
+              <marker id="ah-v" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0,10 3.5,0 7" fill="#50fa7b"/></marker>
+              <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1c2b22" stroke-width="0.6"/></pattern>
             </defs>
             <rect width="1000" height="840" fill="url(#grid)"/>
 
             <!-- Flow arrows -->
-            <line x1="500" y1="78" x2="500" y2="100" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="500" y1="186" x2="500" y2="208" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="500" y1="306" x2="500" y2="328" stroke="#a78bfa" stroke-width="1.5" class="flow-line" marker-end="url(#ah-v)"/>
-            <line x1="500" y1="408" x2="500" y2="430" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="536" x2="500" y2="558" stroke="#22d3ee" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
-            <line x1="500" y1="624" x2="500" y2="646" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
-            <line x1="500" y1="712" x2="500" y2="734" stroke="#34d399" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="500" y1="78" x2="500" y2="100" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="500" y1="186" x2="500" y2="208" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="500" y1="306" x2="500" y2="328" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-v)"/>
+            <line x1="500" y1="408" x2="500" y2="430" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="536" x2="500" y2="558" stroke="#8be9fd" stroke-width="1.5" class="flow-line" marker-end="url(#ah-c)"/>
+            <line x1="500" y1="624" x2="500" y2="646" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
+            <line x1="500" y1="712" x2="500" y2="734" stroke="#50fa7b" stroke-width="1.5" class="flow-line" marker-end="url(#ah-g)"/>
 
             <!-- Step 1: APEX Library Discovery -->
-            <rect x="130" y="18" width="740" height="58" rx="8" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="130" y="18" width="740" height="58" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="500" y="38" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">1. Android 10+ APEX Library Discovery</text>
-            <text x="500" y="58" fill="#a7f3d0" font-size="8.6" text-anchor="middle">/apex/com.android.art/lib64/libdexfile.so (DexFile &amp; Loader) + libart.so (ClassLinker)</text>
+            <text x="500" y="58" fill="#50fa7b" font-size="8.6" text-anchor="middle">/apex/com.android.art/lib64/libdexfile.so (DexFile &amp; Loader) + libart.so (ClassLinker)</text>
 
             <!-- Step 2: readelf Symbol Filtering -->
-            <rect x="130" y="104" width="740" height="80" rx="8" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="130" y="104" width="740" height="80" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="500" y="125" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">2. readelf -sW Symbol Parsing &amp; Hygiene</text>
             <g font-size="8" text-anchor="middle">
-              <rect x="160" y="140" width="160" height="22" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="240" y="151" fill="#6ee7b7">DexFile::DexFile (ctor)</text>
-              <rect x="330" y="140" width="160" height="22" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="410" y="151" fill="#6ee7b7">DexFileLoader::Open</text>
-              <rect x="500" y="140" width="164" height="22" rx="5" fill="#070d1b" stroke="#1e293b"/><text x="582" y="151" fill="#6ee7b7">RegisterDexFile(s)</text>
-              <rect x="674" y="140" width="166" height="22" rx="5" fill="#4c0519" stroke="#fb7185"/><text x="757" y="151" fill="#fda4af">drop UND / non-FUNC / 0x0</text>
+              <rect x="160" y="140" width="160" height="22" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="240" y="151" fill="#50fa7b">DexFile::DexFile (ctor)</text>
+              <rect x="330" y="140" width="160" height="22" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="410" y="151" fill="#50fa7b">DexFileLoader::Open</text>
+              <rect x="500" y="140" width="164" height="22" rx="5" fill="#0a0d10" stroke="#1c2b22"/><text x="582" y="151" fill="#50fa7b">RegisterDexFile(s)</text>
+              <rect x="674" y="140" width="166" height="22" rx="5" fill="#2c121b" stroke="#ff5577"/><text x="757" y="151" fill="#ff5577">drop UND / non-FUNC / 0x0</text>
             </g>
-            <text x="500" y="173" fill="#94a3b8" font-size="8" text-anchor="middle">Strips @@VERSION suffixes → produces _SymbolInfo(library, name, offset, probe_target)</text>
+            <text x="500" y="173" fill="#a9b4be" font-size="8" text-anchor="middle">Strips @@VERSION suffixes → produces _SymbolInfo(library, name, offset, probe_target)</text>
 
             <!-- Step 3: bpftrace -l Verification -->
-            <rect x="130" y="212" width="740" height="92" rx="10" fill="#171033" stroke="#a78bfa" stroke-width="1.5"/>
+            <rect x="130" y="212" width="740" height="92" rx="4" fill="#0f161c" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="500" y="233" fill="#ffffff" font-size="12" font-weight="700" text-anchor="middle">3. Per-Symbol Probeability Verification (bpftrace -l)</text>
-            <text x="500" y="255" fill="#c4b5fd" font-size="8.8" text-anchor="middle">Verifies each target library &amp; probe before emitting script — never emits broken hooks</text>
-            <rect x="160" y="272" width="212" height="20" rx="10" fill="#064e3b" stroke="#34d399"/><text x="266" y="282" fill="#a7f3d0" font-size="7.8" text-anchor="middle">Symbol verified → uprobe:lib:SYM</text>
-            <rect x="388" y="272" width="224" height="20" rx="10" fill="#451a03" stroke="#fbbf24"/><text x="500" y="282" fill="#fde68a" font-size="7.8" text-anchor="middle">Offset verified → uprobe:lib:0xOFF</text>
-            <rect x="628" y="272" width="212" height="20" rx="10" fill="#4c0519" stroke="#fb7185"/><text x="734" y="282" fill="#fda4af" font-size="7.8" text-anchor="middle">Unprobeable → safely omitted</text>
+            <text x="500" y="255" fill="#8be9fd" font-size="8.8" text-anchor="middle">Verifies each target library &amp; probe before emitting script — never emits broken hooks</text>
+            <rect x="160" y="272" width="212" height="20" rx="4" fill="#0f2418" stroke="#50fa7b"/><text x="266" y="282" fill="#50fa7b" font-size="7.8" text-anchor="middle">Symbol verified → uprobe:lib:SYM</text>
+            <rect x="388" y="272" width="224" height="20" rx="4" fill="#261c0f" stroke="#ffb86c"/><text x="500" y="282" fill="#ffb86c" font-size="7.8" text-anchor="middle">Offset verified → uprobe:lib:0xOFF</text>
+            <rect x="628" y="272" width="212" height="20" rx="4" fill="#2c121b" stroke="#ff5577"/><text x="734" y="282" fill="#ff5577" font-size="7.8" text-anchor="middle">Unprobeable → safely omitted</text>
 
             <!-- Step 4: Script Generation + Hardened Push -->
-            <rect x="170" y="332" width="660" height="74" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.4"/>
+            <rect x="170" y="332" width="660" height="74" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.4"/>
             <text x="500" y="353" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">4. Generate &amp; Launch Verified bpftrace Script</text>
-            <text x="500" y="374" fill="#94a3b8" font-size="8.6" text-anchor="middle">Push script.bt &amp; dump_helper.sh (strict perms, shell-quoted args) → wait for "Attaching"</text>
-            <text x="500" y="393" fill="#7dd3fc" font-size="8.4" text-anchor="middle">Emits EBPF_DUMP events with pid, hex_base, and size on DEX load</text>
+            <text x="500" y="374" fill="#a9b4be" font-size="8.6" text-anchor="middle">Push script.bt &amp; dump_helper.sh (strict perms, shell-quoted args) → wait for "Attaching"</text>
+            <text x="500" y="393" fill="#8be9fd" font-size="8.4" text-anchor="middle">Emits EBPF_DUMP events with pid, hex_base, and size on DEX load</text>
 
             <!-- Step 5: Kernel Capture + Helper Dump -->
-            <rect x="130" y="434" width="740" height="100" rx="10" fill="#091a2a" stroke="#22d3ee" stroke-width="1.5"/>
+            <rect x="130" y="434" width="740" height="100" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.5"/>
             <text x="500" y="456" fill="#ffffff" font-size="12" font-weight="700" text-anchor="middle">5. Kernel-Space Capture &amp; /proc/pid/mem Extraction</text>
-            <text x="500" y="479" fill="#94a3b8" font-size="8.8" text-anchor="middle">Launch target app → kernel uprobe fires silently on ART DexFile creation</text>
-            <text x="500" y="500" fill="#7dd3fc" font-size="8.8" text-anchor="middle">Host parses EBPF_DUMP log → dump_helper.sh reads /proc/$PID/mem via dd</text>
-            <text x="500" y="520" fill="#6ee7b7" font-size="8.4" text-anchor="middle">Zero app-layer footprint · invisible to Java/native Frida detectors</text>
+            <text x="500" y="479" fill="#a9b4be" font-size="8.8" text-anchor="middle">Launch target app → kernel uprobe fires silently on ART DexFile creation</text>
+            <text x="500" y="500" fill="#8be9fd" font-size="8.8" text-anchor="middle">Host parses EBPF_DUMP log → dump_helper.sh reads /proc/$PID/mem via dd</text>
+            <text x="500" y="520" fill="#50fa7b" font-size="8.4" text-anchor="middle">Zero app-layer footprint · invisible to Java/native Frida detectors</text>
 
             <!-- Step 6: Pull & Cleanup -->
-            <rect x="220" y="562" width="560" height="60" rx="8" fill="#091a2a" stroke="#22d3ee" stroke-width="1.2"/>
+            <rect x="220" y="562" width="560" height="60" rx="4" fill="#0f1418" stroke="#8be9fd" stroke-width="1.2"/>
             <text x="500" y="582" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">6. Pull DEX Artifacts &amp; Safe Cleanup</text>
-            <text x="500" y="603" fill="#94a3b8" font-size="8.6" text-anchor="middle">adb pull *.dex → stop bpftrace process → remove temporary device files</text>
+            <text x="500" y="603" fill="#a9b4be" font-size="8.6" text-anchor="middle">adb pull *.dex → stop bpftrace process → remove temporary device files</text>
 
             <!-- Step 7: 10-Step Repair -->
-            <rect x="220" y="650" width="560" height="60" rx="8" fill="#07221c" stroke="#34d399" stroke-width="1.5"/>
+            <rect x="220" y="650" width="560" height="60" rx="4" fill="#0f1e16" stroke="#50fa7b" stroke-width="1.5"/>
             <text x="500" y="670" fill="#ffffff" font-size="11.5" font-weight="700" text-anchor="middle">7. Streaming SHA-256 Dedup + 10-Step Repair</text>
-            <text x="500" y="691" fill="#a7f3d0" font-size="8.6" text-anchor="middle">CDEX → Magic → Size → Sections → Truncation → Map → Align → Debug → NOP → SHA1/Adler32</text>
+            <text x="500" y="691" fill="#50fa7b" font-size="8.6" text-anchor="middle">CDEX → Magic → Size → Sections → Truncation → Map → Align → Debug → NOP → SHA1/Adler32</text>
 
             <!-- Step 8: Fallback note -->
-            <rect x="250" y="738" width="500" height="58" rx="8" fill="#171033" stroke="#a78bfa" stroke-width="1.4"/>
+            <rect x="250" y="738" width="500" height="58" rx="4" fill="#0f161c" stroke="#50fa7b" stroke-width="1.4"/>
             <text x="500" y="758" fill="#ffffff" font-size="11" font-weight="700" text-anchor="middle">8. Dispatcher Automatic Fallback</text>
-            <text x="500" y="778" fill="#c4b5fd" font-size="8.5" text-anchor="middle">If kernel lacks probeable uprobes, Dispatcher seamlessly falls back to Memory / Frida</text>
+            <text x="500" y="778" fill="#8be9fd" font-size="8.5" text-anchor="middle">If kernel lacks probeable uprobes, Dispatcher seamlessly falls back to Memory / Frida</text>
           </svg>
         </div>
       </div>
